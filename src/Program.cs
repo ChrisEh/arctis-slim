@@ -1,13 +1,8 @@
 using System;
 using System.IO;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
-
-[assembly: AssemblyTitle("Arctis Slim")]
-[assembly: AssemblyDescription("Small control app for the Arctis Pro Wireless")]
-[assembly: AssemblyVersion("1.0.0.0")]
 
 namespace ArctisSlim
 {
@@ -18,11 +13,12 @@ namespace ArctisSlim
         [STAThread]
         static int Main(string[] args)
         {
-            if (args.Length > 0) { AttachConsole(-1); return CommandLine(args); }
-            bool first;
-            using (new Mutex(true, "ArctisSlim.Window", out first))
+            bool updated = args.Length == 1 && args[0] == "--updated";   // started by the previous version, which is about to exit
+            if (args.Length > 0 && !updated) { AttachConsole(-1); return CommandLine(args); }
+            using (var one = new Mutex(false, "ArctisSlim.Window"))
             {
-                if (!first) return 0;
+                try { if (!one.WaitOne(updated ? 10000 : 0)) return 0; } catch (AbandonedMutexException) { }
+                AppUpdate.CleanUp(AppUpdate.ExePath);
                 Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new MainForm());
             }

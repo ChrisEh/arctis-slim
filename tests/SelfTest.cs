@@ -36,7 +36,48 @@ static class SelfTest
         Is("auto-off 90 min accepted", true, Setting.AutoOff.Accepts(9)); Is("auto-off 40 min refused", false, Setting.AutoOff.Accepts(4));
         Is("timeout 90 s accepted", true, Setting.Timeout.Accepts(9)); Is("timeout 100 s refused", false, Setting.Timeout.Accepts(10)); Is("timeout 0 refused", false, Setting.Timeout.Accepts(0));
         Is("out of range write throws", true, Throws(delegate { Headset.Write(Setting.Sidetone, 99); }));
+        AppTests();
         Console.WriteLine(failed == 0 ? "ALL PASSED" : failed + " FAILED"); return failed;
+    }
+
+    static AppRelease App(string json, string have) { return AppUpdate.Parse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json)), new Version(have)); }
+
+    static void AppTests()
+    {
+        string sum = new string('a', 64), asset = "\"assets\":[{\"name\":\"notes.txt\"},{\"name\":\"ArctisSlim.exe\",\"digest\":\"sha256:" + sum + "\",\"browser_download_url\":\"https://evil.test/x.exe\"}]";
+        var r = App("{\"tag_name\":\"v1.10.0\",\"body\":\"\\\"tag_name\\\":\\\"v9.9.9\\\"\"," + asset + "}", "1.9.0.0");
+        Is("app: 1.10.0 is newer than 1.9.0", "1.10.0", r == null ? null : AppUpdate.Text(r.Version));
+        Is("app: address does not come from the reply", "https://github.com/ChrisEh/arctis-slim/releases/download/v1.10.0/ArctisSlim.exe", r.Url);
+        Is("app: same version is no update", null, App("{\"tag_name\":\"v1.10.0\"," + asset + "}", "1.10.0.0"));
+        Is("app: older version is no update", null, App("{\"tag_name\":\"v1.9.0\"," + asset + "}", "1.10.0.0"));
+        Is("app: prerelease is no update", null, App("{\"tag_name\":\"v2.0.0\",\"prerelease\":true," + asset + "}", "1.0.0.0"));
+        Is("app: odd tag refused", true, Throws(delegate { App("{\"tag_name\":\"v2.0.0/../../x\"," + asset + "}", "1.0.0.0"); }));
+        Is("app: missing checksum refused", true, Throws(delegate { App("{\"tag_name\":\"v2.0.0\",\"assets\":[{\"name\":\"ArctisSlim.exe\"}]}", "1.0.0.0"); }));
+        Is("app: missing file refused", true, Throws(delegate { App("{\"tag_name\":\"v2.0.0\",\"assets\":[]}", "1.0.0.0"); }));
+        Is("app: GitHub download host", true, AppUpdate.IsGitHub(new Uri("https://release-assets.githubusercontent.com/x")));
+        foreach (var u in new[] { "http://github.com/x", "https://github.com.evil.test/x", "https://evilgithubusercontent.com/x", "https://github.com:444/x" }) Is("app: rejects " + u, false, AppUpdate.IsGitHub(new Uri(u)));
+
+        string dir = Path.Combine(Path.GetTempPath(), "ArctisSlim-test-" + Guid.NewGuid().ToString("N")), exe = Path.Combine(dir, "a.exe"), fresh = exe + ".new", self = AppUpdate.ExePath;
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string hash; using (var h = System.Security.Cryptography.SHA256.Create()) hash = BitConverter.ToString(h.ComputeHash(File.ReadAllBytes(self))).Replace("-", "");
+            File.Copy(self, fresh); AppUpdate.Accept(fresh, new AppRelease { Version = AppUpdate.Current, Sha256 = hash }); Is("app: right file accepted", true, File.Exists(fresh));
+            Is("app: wrong version refused", true, Throws(delegate { AppUpdate.Accept(fresh, new AppRelease { Version = new Version("9.0.0.0"), Sha256 = hash }); })); Is("app: ... and deleted", false, File.Exists(fresh));
+            File.Copy(self, fresh); using (var f = File.OpenWrite(fresh)) { f.Position = 2000; f.WriteByte(0x5A); }
+            Is("app: changed file refused", true, Throws(delegate { AppUpdate.Accept(fresh, new AppRelease { Version = AppUpdate.Current, Sha256 = hash }); })); Is("app: ... and deleted", false, File.Exists(fresh));
+
+            File.WriteAllText(exe, "old"); File.WriteAllText(fresh, "new"); string started = null;
+            AppUpdate.Replace(exe, fresh, delegate(string p) { started = File.ReadAllText(p); });
+            Is("app: replaced and started", "new", started); AppUpdate.CleanUp(exe); Is("app: old file removed", 1, Directory.GetFiles(dir).Length);
+            File.WriteAllText(fresh, "newer"); Is("app: failed start is reported", true, Throws(delegate { AppUpdate.Replace(exe, fresh, delegate { throw new Exception("blocked"); }); }));
+            Is("app: ... and the old version is back", "new", File.ReadAllText(exe));
+            Is("app: missing download is reported", true, Throws(delegate { AppUpdate.Replace(exe, fresh, delegate { }); })); Is("app: ... and the old version is back", "new", File.ReadAllText(exe));
+
+            string to = AppUpdate.Install(self, Path.Combine(dir, "in"), dir); Is("app: installed copy is identical", new FileInfo(self).Length, new FileInfo(to).Length);
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")); Is("app: shortcut target", to.ToLowerInvariant(), ((string)shell.CreateShortcut(Path.Combine(dir, "Arctis Slim.lnk")).TargetPath).ToLowerInvariant());
+        }
+        finally { Directory.Delete(dir, true); }
     }
 
     static int Live(string[] a)

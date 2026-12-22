@@ -16,8 +16,9 @@ namespace ArctisSlim
         readonly Timer poll = new Timer { Interval = 15000 }, meterTimer = new Timer { Interval = 50 };
         MicPreview mic; Toggle listen; Meter meter; Label micNote, dtsNote;
         Label state, footer, firmware, firmwareNote, driver, driverNote;
+        Label app; FlatButton appButton;
         FlatButton firmwareButton, driverButton;
-        Action firmwareAction, driverAction;
+        Action firmwareAction, driverAction, appAction;
         Status last = new Status();
         bool sending, reading, unsaved, haveFirmware;
 
@@ -36,6 +37,7 @@ namespace ArctisSlim
             Deactivate += delegate { poll.Stop(); };
             poll.Tick += delegate { Reload(); };
             Resize += delegate { if (WindowState == FormWindowState.Minimized) StopListening(); };
+            Shown += delegate { CheckApp(true); };
             meterTimer.Tick += delegate { if (mic != null) meter.Show(mic.Level); };
         }
 
@@ -45,6 +47,10 @@ namespace ArctisSlim
         {
             Controls.Add(MakeLabel("Arctis Pro Wireless", Theme.Title, Theme.Text, 20, 14, 420, 30));
             state = MakeLabel("Looking for the base station…", Theme.Body, Theme.Muted, 21, 46, 700, 20); Controls.Add(state);
+
+            app = MakeLabel("", Theme.Small, Theme.Muted, 736, 27, 236, 36); app.TextAlign = ContentAlignment.TopRight;
+            appButton = MakeButton("Check", 986, 20); appButton.Click += delegate { appAction(); };
+            Controls.AddRange(new Control[] { app, appButton });
 
             var c = AddCard("Headset", 20, 80, 342, 200); int y = 42;
             AddWide(c, ref y, "Auto-off: switch headset off after (minutes)", Setting.AutoOff, new Segments(new[] { "Never", "10", "20", "30", "60", "90" }, new[] { 0, 1, 2, 3, 6, 9 }));
@@ -237,6 +243,53 @@ namespace ArctisSlim
             base.OnFormClosing(e); StopListening();
             // Finish a change made right before closing, for at most two seconds.
             for (int i = 0; i < 40; i++) { lock (pending) if (!sending) break; Thread.Sleep(50); }
+        }
+
+        // ---- this app ----------------------------------------------------------------------------------
+
+        void OfferApp(string text, string button, Action next) { app.Text = text; appButton.Text = button; appAction = next; appButton.Enabled = true; }
+        void BusyApp(string text) { app.Text = text; appButton.Enabled = false; }
+
+        // Runs once when the window opens. Being offline is no reason to bother anyone, so only a click reports errors.
+        void CheckApp(bool quiet)
+        {
+            string me = "Arctis Slim " + AppUpdate.Text(AppUpdate.Current); BusyApp(me);
+            Background(delegate
+            {
+                AppRelease r = null; string problem = null;
+                try { r = AppUpdate.Check(AppUpdate.Current); } catch (Exception e) { problem = e.Message; }
+                OnUi(delegate
+                {
+                    if (r != null) OfferApp("Version " + AppUpdate.Text(r.Version) + " is available\n(you have " + AppUpdate.Text(AppUpdate.Current) + ")", "Update", delegate { UpdateApp(r); });
+                    else if (!AppUpdate.Installed) OfferApp(me + "\nis not installed yet", "Install", InstallApp);
+                    else OfferApp(quiet ? me : problem != null ? "Check failed: " + problem : me + "\nis the newest version", "Check", delegate { CheckApp(false); });
+                });
+            });
+        }
+
+        void UpdateApp(AppRelease r)
+        {
+            BusyApp("Downloading…");
+            Background(delegate
+            {
+                try
+                {
+                    string exe = AppUpdate.ExePath, file = AppUpdate.Download(r, exe, delegate(int p) { OnUi(delegate { app.Text = "Downloading… " + p + " %"; }); });
+                    AppUpdate.Replace(exe, file, AppUpdate.Start); OnUi(Close);
+                }
+                catch (Exception e) { OnUi(delegate { OfferApp("Update failed: " + e.Message, "Try again", delegate { UpdateApp(r); }); }); }
+            });
+        }
+
+        void InstallApp()
+        {
+            try
+            {
+                AppUpdate.Start(AppUpdate.Install(AppUpdate.ExePath, AppUpdate.InstallFolder,
+                    Environment.GetFolderPath(Environment.SpecialFolder.Programs), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)));
+                Close();
+            }
+            catch (Exception e) { OfferApp("Install failed: " + e.Message, "Try again", InstallApp); }
         }
 
         // ---- updates -----------------------------------------------------------------------------------

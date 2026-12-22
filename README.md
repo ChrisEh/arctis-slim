@@ -1,11 +1,22 @@
 # Arctis Slim
 
-A small Windows app for the SteelSeries Arctis Pro Wireless (USB `1038:1290`). One file, no installer, no service, no tray icon.
+A small Windows app for the SteelSeries Arctis Pro Wireless (USB `1038:1290`). One small file, no service, no tray icon.
 The base station stores its own settings, so nothing has to keep running. Unofficial; not affiliated with SteelSeries.
+
+## Install
+
+1. Download `ArctisSlim.exe` from the [latest release](https://github.com/ChrisEh/arctis-slim/releases/latest) and start it.
+2. Click **Install** at the top right. That copies the app to `%LOCALAPPDATA%\Programs\Arctis Slim` and adds a desktop and a
+   Start menu shortcut. No admin rights needed. You can also skip this and run the file from anywhere.
+
+The app is not code-signed, so Windows SmartScreen may warn on the first start. To uninstall, delete that folder and the two shortcuts.
+
+**Updating:** when the window opens, the app asks GitHub for the newest release. If there is one, click **Update**: it downloads the
+file, compares it with the SHA-256 checksum GitHub publishes, replaces itself and restarts.
 
 ## Use
 
-Run `build.ps1` once to create `ArctisSlim.exe`. Start it, change a setting, close the window. Each change is read back from the base station, then saved there.
+Start the app, change a setting, close the window. Each change is read back from the base station, then saved there.
 
 From a shortcut or script:
 
@@ -46,8 +57,11 @@ SteelSeries GG writes its own values when it runs. Quit it and turn off its auto
 
 ## Build
 
-`build.ps1` uses the C# compiler that ships with Windows. `build.ps1 -Test` builds `tests\SelfTest.exe`.
+`build.ps1` creates `ArctisSlim.exe` with the C# compiler that ships with Windows. `build.ps1 -Test` builds `tests\SelfTest.exe`.
 `SelfTest.exe dts-sound` plays quiet tones and measures what DTS does to them, then restores your settings.
+
+To release: raise the version in `src/Version.cs`, build, and publish a GitHub release with the tag `v<major>.<minor>.<patch>` and
+`ArctisSlim.exe` attached. The updater refuses a file whose version differs from its tag.
 
 ## Protocol
 
