@@ -1,0 +1,97 @@
+using System;
+using System.IO;
+using ArctisSlim;
+
+// SelfTest.exe                         checks that need no headset and no network
+// SelfTest.exe verify <file> <md5>     runs the installer check on a real file
+// SelfTest.exe feed <gg version>       asks the real release feed
+// SelfTest.exe receive <file> <md5>    streams a local file through the download and acceptance code
+// SelfTest.exe dts                     shows the current DTS values, changes nothing
+// SelfTest.exe dts-sound               measures what DTS does to the sound (quiet tones), then restores the settings
+// SelfTest.exe mic                     runs the live preview for 3 seconds
+// SelfTest.exe drivers                 real driver lookup and Windows Update search
+static class SelfTest
+{
+    static int failed;
+    static void Is(string what, object want, object got) { bool ok = Equals(want, got); if (!ok) failed++; Console.WriteLine((ok ? "ok    " : "FAIL  ") + what + (ok ? "" : ": wanted " + want + ", got " + got)); }
+    static bool Throws(Action a) { try { a(); return false; } catch (Exception) { return true; } }
+
+    static int Main(string[] a)
+    {
+        if (a.Length > 0) return Live(a);
+        Is("manifest, one version", "1.17", Updates.ParseManifest("{ \"firmware_version\": \"1.17.0.0\" }"));
+        Is("manifest, two versions", "1.10 / 1.12", Updates.ParseManifest("{ \"firmware_version\": \"1.10.0.0/1.12.0.0\" }"));
+        Is("manifest, keeps unusual versions", "1.17.2.0", Updates.ParseManifest("{\"firmware_version\":\"1.17.2.0\"}"));
+        Is("manifest, missing", null, Updates.ParseManifest("{}"));
+        Is("official url", true, Updates.IsOfficialUrl("https://engine.steelseriescdn.com/x.exe"));
+        foreach (var u in new[] { "http://engine.steelseriescdn.com/x.exe", "https://steelseriescdn.com.evil.test/x.exe", "https://evilsteelseries.com/x.exe", "https://a@evil.test/x.exe", "https://engine.steelseriescdn.com:444/x.exe", "x.exe" })
+            Is("rejects " + u, false, Updates.IsOfficialUrl(u));
+        var r = Updates.ParseRelease("{\"version\":\"126.0.0\",\"installer_url\":\"https:\\/\\/engine.steelseriescdn.com\\/a.exe\",\"checksum\":\"AB\"}");
+        Is("release url", "https://engine.steelseriescdn.com/a.exe", r.Url);
+        Is("release, incomplete reply", true, Throws(delegate { Updates.ParseRelease("{\"version\":\"1\"}"); }));
+        Is("release, foreign url", true, Throws(delegate { Updates.ParseRelease("{\"version\":\"1\",\"installer_url\":\"https://evil.test/a.exe\",\"checksum\":\"AB\"}"); }));
+        Is("driver match", true, Updates.IsHeadsetDriver(@"USB\VID_1038&PID_1294&MI_00"));
+        Is("driver, other device", false, Updates.IsHeadsetDriver(@"usb\vid_18d1&pid_4ee7"));
+        Is("sidetone 9 accepted", true, Setting.Sidetone.Accepts(9)); Is("sidetone 10 refused", false, Setting.Sidetone.Accepts(10));
+        Is("auto-off 90 min accepted", true, Setting.AutoOff.Accepts(9)); Is("auto-off 40 min refused", false, Setting.AutoOff.Accepts(4));
+        Is("timeout 90 s accepted", true, Setting.Timeout.Accepts(9)); Is("timeout 100 s refused", false, Setting.Timeout.Accepts(10)); Is("timeout 0 refused", false, Setting.Timeout.Accepts(0));
+        Is("out of range write throws", true, Throws(delegate { Headset.Write(Setting.Sidetone, 99); }));
+        Console.WriteLine(failed == 0 ? "ALL PASSED" : failed + " FAILED"); return failed;
+    }
+
+    static int Live(string[] a)
+    {
+        if (a[0] == "verify") { string p = Updates.Verify(a[1], a[2]); Console.WriteLine(p ?? "GENUINE"); return p == null ? 0 : 1; }
+        if (a[0] == "dts-sound") return DtsSound();
+        if (a[0] == "mic")
+        {
+            string end = "still running"; float top = 0; var m = new MicPreview(); m.Ended += delegate(string e) { end = e ?? "stopped normally"; };
+            m.Start(SoundDevices.Microphone(), SoundDevices.ChatOutput());
+            for (int i = 0; i < 30; i++) { System.Threading.Thread.Sleep(100); top = Math.Max(top, m.Level); }
+            int n = m.BuffersPlayed; m.Dispose(); System.Threading.Thread.Sleep(100);
+            Console.WriteLine(n + " buffers of 10 ms played in 3 s, highest level " + (20 * Math.Log10(Math.Max(top, 1e-5))).ToString("0") + " dB, " + end); return n > 250 ? 0 : 1;
+        }
+        if (a[0] == "dts") { Console.WriteLine("game " + SoundDevices.GameOutput() + "\nchat " + SoundDevices.ChatOutput() + "\nmic  " + SoundDevices.Microphone() + "\ninstalled " + Dts.Installed); foreach (var x in Dts.Read()) Console.WriteLine(x.Key.Key + "=" + x.Value); return 0; }
+        if (a[0] == "drivers")
+        {
+            var d = Updates.AudioDriver(); Console.WriteLine(d == null ? "no driver" : d.Provider + " " + d.Version + " " + d.Date);
+            var l = Updates.PendingDrivers(); Console.WriteLine("pending headset drivers: " + l.Count); return 0;
+        }
+        if (a[0] == "receive")
+        {
+            string to = Path.Combine(Path.GetTempPath(), "ArctisSlim-test-" + System.Diagnostics.Process.GetCurrentProcess().Id + ".bin"); int calls = 0, end = 0;
+            try
+            {
+                using (var rs = System.Net.WebRequest.Create(new Uri(a[1])).GetResponse()) Updates.Receive(rs, to, delegate(int p) { calls++; end = p; });
+                Console.WriteLine("received " + new FileInfo(to).Length + " bytes, " + calls + " progress steps, last " + end + " %");
+                try { Updates.Accept(to, a[2]); Console.WriteLine("ACCEPTED"); return 0; }
+                catch (InvalidDataException e) { Console.WriteLine("REFUSED: " + e.Message + " File removed: " + !File.Exists(to)); return 1; }
+            }
+            finally { File.Delete(to); }
+        }
+        var r = Updates.CheckRelease(a[1] == "none" ? null : a[1]);
+        Console.WriteLine(r == null ? "no newer release" : r.Version + " " + r.Url);
+        return 0;
+    }
+
+    static void Measure(string what, double hz, bool both)
+    {
+        System.Threading.Thread.Sleep(400); var r = Loopback.Tone(SoundDevices.GameOutput(), hz, both, 0.02, 1800);
+        Console.WriteLine("{0,-34} {1,5} Hz  left {2,7} dB  right {3,7} dB", what, hz, r[0], r[1]);
+    }
+
+    static int DtsSound()
+    {
+        var old = Dts.Read();
+        try
+        {
+            DtsSetting.Power.Write(0); Measure("off", 1000, false); Measure("off", 60, true);
+            DtsSetting.Bass.Write(0); DtsSetting.Dialogue.Write(0); DtsSetting.Stereo.Write(3); DtsSetting.Power.Write(1); Measure("on, stereo default", 1000, false); Measure("on, bass 0", 60, true);
+            DtsSetting.Stereo.Write(1); Measure("on, stereo small room", 1000, false);
+            DtsSetting.Stereo.Write(2); Measure("on, stereo large room", 1000, false);
+            DtsSetting.Stereo.Write(3); DtsSetting.Bass.Write(80); Measure("on, bass 80", 60, true);
+        }
+        finally { foreach (var x in old) if (x.Key != DtsSetting.Power) x.Key.Write(x.Value); DtsSetting.Power.Write(old[DtsSetting.Power]); }
+        bool same = true; foreach (var x in Dts.Read()) same &= old[x.Key] == x.Value; Console.WriteLine("settings restored: " + same); return same ? 0 : 1;
+    }
+}
