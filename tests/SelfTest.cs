@@ -40,6 +40,48 @@ static class SelfTest
         Console.WriteLine(failed == 0 ? "ALL PASSED" : failed + " FAILED"); return failed;
     }
 
+    static void GameTests()
+    {
+        Is("games: none at first", false, Games.Any); Games.Assign("CS2.exe", "Voice"); Games.Assign("a b.exe", "Voice");
+        Is("games: found in any spelling", "Voice", Games.ProfileFor("cs2.EXE")); Is("games: unknown program", null, Games.ProfileFor("notepad.exe")); Is("games: by profile", "a b.exe, cs2.exe", string.Join(", ", Games.Of("voice")));
+        Profiles.Rename("Voice", "Loud"); Is("games: follow a renamed profile", "Loud", Games.ProfileFor("cs2.exe")); Profiles.Rename("Loud", "VOICE"); Profiles.Rename("VOICE", "Voice"); Is("games: follow a new spelling", "Voice", Games.ProfileFor("cs2.exe"));
+        Games.Assign("a b.exe", null); Is("games: removed", "cs2.exe", string.Join(", ", Games.Of("Voice")));
+        Profiles.Save("Temp", Profiles.Load("Voice")); Games.Assign("t.exe", "Temp"); Profiles.Delete("Temp"); Is("games: go with a deleted profile", null, Games.ProfileFor("t.exe")); Games.Assign("cs2.exe", null);
+
+        string on = "Default", log = "", kept = "";
+        var f = new GameFollower(delegate(string p) { return p == "a.exe" ? "A" : p == "b.exe" ? "B" : null; }, delegate { return on; }, delegate(string p, bool store) { on = p; log += p + (store ? "! " : " "); });
+        f.Remember = delegate(string b, string p) { kept = b + ">" + p; };
+        Is("follow: other programs do nothing", "False ", f.Front(1, "x.exe") + " " + log);
+        Is("follow: game switches", "True A ", f.Front(2, "a.exe") + " " + log); Is("follow: return is remembered", "Default>A", kept);
+        f.Front(1, "x.exe"); f.Front(2, "a.exe"); Is("follow: leaving for a moment changes nothing", "A ", log);
+        f.Ended(1); Is("follow: another program ends", "A ", log); f.Ended(2); Is("follow: back after the game", "A Default! ", log); Is("follow: nothing left to remember", ">", kept);
+        log = ""; f.Front(3, "a.exe"); on = "Mine"; f.Ended(3); Is("follow: own choice stays", "A Mine", log + on);
+        log = ""; on = "Default"; f.Front(4, "a.exe"); f.Front(5, "b.exe"); f.Ended(4); Is("follow: second game keeps its profile", "A B ", log); f.Ended(5); Is("follow: back to the first profile", "A B Default! ", log);
+        log = ""; on = "A"; f.Front(6, "a.exe"); f.Ended(6); Is("follow: already active", "", log);
+
+        var w = new BatteryWarning(); Func<bool, int, int, string> next = delegate(bool headset, int bars, int spare) { return w.Next(new Status { StationFound = true, HeadsetOn = headset, Battery = bars, SpareInCharger = spare > 0, Spare = spare }); };
+        Is("battery: no warning at two bars", null, next(true, 2, 4)); Is("battery: warning at one", "One of four bars is left. The spare battery is full.", next(true, 1, 4)); Is("battery: only once", null, next(true, 1, 4));
+        Is("battery: again when empty", "It is almost empty. The spare battery has 2 of 4 bars.", next(true, 0, 2)); Is("battery: headset off", null, next(false, 0, 2)); next(true, 4, 1); Is("battery: again after a swap", "One of four bars is left. There is no battery in the charger.", next(true, 1, 0));
+        Is("battery: unknown level", null, new BatteryWarning().Next(new Status { HeadsetOn = true })); Is("battery: line", "Battery 3 of 4, spare 4 of 4", BatteryWarning.Line(new Status { StationFound = true, HeadsetOn = true, Battery = 3, SpareInCharger = true, Spare = 4 }));
+
+        // The real package cannot be part of the tests, so these cover what guards it.
+        string dir = Path.Combine(Path.GetTempPath(), "slimdts" + Guid.NewGuid().ToString("N")), zip = Path.Combine(dir, "a.zip"), to = Path.Combine(dir, "to"); Directory.CreateDirectory(dir); DtsDriver.Folder = Path.Combine(dir, "kept");
+        Action<string[]> pack = delegate(string[] files) { File.Delete(zip); using (var z = System.IO.Compression.ZipFile.Open(zip, System.IO.Compression.ZipArchiveMode.Create)) foreach (string entry in files) using (var o = new StreamWriter(z.CreateEntry(entry).Open())) o.Write("x"); };
+        pack(new[] { "amd64/ssdtshpx_setup.exe", "amd64/UWP/a.inf", "x86/b.inf", "c.txt" }); DtsDriver.Unpack(zip, to);
+        Is("dts: only the 64-bit part is unpacked", @"amd64\ssdtshpx_setup.exe, amd64\UWP\a.inf", string.Join(", ", Array.ConvertAll(Directory.GetFiles(to, "*", SearchOption.AllDirectories), delegate(string path) { return path.Substring(to.Length + 1); })));
+        pack(new[] { "amd64/../../out.txt" }); Is("dts: no file outside the folder", "True False", Throws(delegate { DtsDriver.Unpack(zip, to); }) + " " + File.Exists(Path.Combine(dir, "out.txt")));
+        Is("dts: another package is refused", false, DtsDriver.Genuine(zip)); Is("dts: nothing kept", false, DtsDriver.Kept); Is("dts: nothing to install", true, Throws(delegate { DtsDriver.Install(); }));
+        Directory.CreateDirectory(Path.Combine(DtsDriver.Folder, "amd64")); File.WriteAllText(Path.Combine(DtsDriver.Folder, @"amd64\ssdtshpx_setup.exe"), "x"); File.WriteAllText(Path.Combine(DtsDriver.Folder, "version.txt"), "1.0"); Is("dts: another version is not used", false, DtsDriver.Kept);
+        Is("dts: setup, then the sound service", "/d /c \"\"" + Path.Combine(DtsDriver.Folder, @"amd64\ssdtshpx_setup.exe") + "\" -p & net stop audiosrv /y & net start audiosrv\"", DtsDriver.Arguments);
+        string dll = Path.Combine(dir, "d.dll"); File.WriteAllText(dll, "x"); bool sound = System.Diagnostics.Process.GetProcessesByName("audiodg").Length > 0; Is("dts: a newer driver is not loaded yet", sound, DtsDriver.Unloaded(dll));
+        File.SetCreationTime(dll, DateTime.Now.AddYears(-1)); Is("dts: an older driver is", false, DtsDriver.Unloaded(dll)); Is("dts: a missing driver is no reason to restart", false, DtsDriver.Unloaded(dll + "x"));
+        File.WriteAllText(Path.Combine(DtsDriver.Folder, "version.txt"), "2.4.0.0"); Is("dts: an unsigned setup program is never started", "True True", DtsDriver.Kept + " " + Throws(delegate { DtsDriver.Install(); })); Directory.Delete(dir, true);
+
+        // The entry under "Installed apps", with a copy of this program.
+        string key = Setup.Key; Setup.Key = Options.Root + "Uninstall"; Directory.CreateDirectory(dir); string exe = Path.Combine(dir, "ArctisSlim.exe"); File.Copy(System.Reflection.Assembly.GetEntryAssembly().Location, exe); Setup.Register(exe);
+        using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(Setup.Key)) Is("setup: entry", "Arctis Slim " + AppUpdate.Text(AppUpdate.Current) + " \"" + exe + "\" --uninstall", k.GetValue("DisplayName") + " " + k.GetValue("DisplayVersion") + " " + k.GetValue("UninstallString"));
+        Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(Setup.Key); Setup.Key = key; Setup.DeleteSelf(exe); for (int i = 0; i < 60 && Directory.Exists(dir); i++) System.Threading.Thread.Sleep(100); Is("setup: file and folder delete themselves", false, Directory.Exists(dir));
+    }
     static void ProfileTests()
     {
         string root = Options.Root; Options.Root = @"Software\ArctisSlimSelfTest";
@@ -66,9 +108,11 @@ static class SelfTest
             Profiles.Save("Other", v); Profiles.Keep(Setting.Sidetone, 3); Is("profile: only the active one is changed", "sidetone=5 timeout=9 dts=1 bass=25", Profiles.Write(Profiles.Load("Other"))); Profiles.Delete("Other");
             Profiles.Keep(VolumeSetting.Game, 40); Is("profile: a volume is not saved", false, Profiles.Write(Profiles.Load("Voice")).Contains("volume"));
             Options.Migrate(); Is("switches: all off for a new user", "False False False", Options.AutoApp + " " + Options.AutoFirmware + " " + Options.AutoDriver);
+            Is("switches: no battery warning at first", false, Options.BatteryWarning); Options.BatteryWarning = true; Is("switches: battery warning can be switched on", true, Options.BatteryWarning);
             Options.AutoApp = true; Options.Migrate(); Is("switches: independent of each other", "True False False", Options.AutoApp + " " + Options.AutoFirmware + " " + Options.AutoDriver);
             using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(Options.Root)) { k.DeleteValue("AutoFirmware"); k.DeleteValue("AutoDriver"); k.SetValue("Background", 1); }
             Options.Migrate(); Is("switches: the old single switch is taken over", "True True True", Options.AutoApp + " " + Options.AutoFirmware + " " + Options.AutoDriver);
+            GameTests();
             Profiles.Delete("Voice"); Is("profile: deleted", 0, Profiles.Names().Length); Is("profile: deleted is not active", null, Profiles.Active);
             Is("profile: applying a missing one is refused", true, Profiles.Apply("Voice") != null);
         }
@@ -144,7 +188,7 @@ static class SelfTest
             Is("cleanup: not installed is not ours", false, GgPackage.IsOurs(stamp, false, gg));
             Directory.SetCreationTimeUtc(gg, DateTime.UtcNow.AddHours(1)); Is("cleanup: a GG installed again later is not ours", false, GgPackage.IsOurs(stamp, true, gg));
             Directory.Delete(gg); Is("cleanup: missing folder is not ours", false, GgPackage.IsOurs(stamp, true, gg));
-            Is("cleanup: on this PC GG is not ours", false, GgPackage.Ours); Is("cleanup: ... so removal refuses", false, GgPackage.Remove());
+            Is("cleanup: on this PC GG is not ours", false, GgPackage.Ours); Is("cleanup: ... so removal refuses", false, GgPackage.Remove(delegate { }));
 
             Directory.CreateDirectory(dl); foreach (var f in new[] { "SteelSeriesGG-125.0.0.exe", "SteelSeriesGG-127.0.0.exe", "other.exe" }) File.WriteAllText(Path.Combine(dl, f), "x");
             GgPackage.DeleteDownloads(dl, new Version("126.0.0")); Is("cleanup: old package deleted, waiting one kept", "127 True, 125 False, other True", "127 " + File.Exists(Path.Combine(dl, "SteelSeriesGG-127.0.0.exe")) + ", 125 " + File.Exists(Path.Combine(dl, "SteelSeriesGG-125.0.0.exe")) + ", other " + File.Exists(Path.Combine(dl, "other.exe")));
@@ -182,7 +226,7 @@ static class SelfTest
             int n = m.BuffersPlayed; m.Dispose(); System.Threading.Thread.Sleep(100);
             Console.WriteLine(n + " buffers of 10 ms played in 3 s, highest level " + (20 * Math.Log10(Math.Max(top, 1e-5))).ToString("0") + " dB, " + end); return n > 250 ? 0 : 1;
         }
-        if (a[0] == "dts") { Console.WriteLine("game " + SoundDevices.GameOutput() + "\nchat " + SoundDevices.ChatOutput() + "\nmic  " + SoundDevices.Microphone() + "\ninstalled " + Dts.Installed); foreach (var x in Dts.Read()) Console.WriteLine(x.Key.Key + "=" + x.Value); return 0; }
+        if (a[0] == "dts") { Console.WriteLine("game " + SoundDevices.GameOutput() + "\nchat " + SoundDevices.ChatOutput() + "\nmic  " + SoundDevices.Microphone() + "\ninstalled " + Dts.Installed); if (Dts.Installed) foreach (var x in Dts.Read()) Console.WriteLine(x.Key.Key + "=" + x.Value); return 0; }
         if (a[0] == "drivers")
         {
             var d = Updates.AudioDriver(); Console.WriteLine(d == null ? "no driver" : d.Provider + " " + d.Version + " " + d.Date);

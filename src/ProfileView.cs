@@ -130,8 +130,8 @@ namespace ArctisSlim
     sealed class ProfileView : Panel
     {
         readonly List<Named> all; readonly ProfileList list = new ProfileList(); readonly ProfileSummary summary; readonly Card right = new Card("Selected profile");
-        readonly TextBox name = new TextBox(); readonly Label status = new Label(), note = new Label();
-        readonly FlatButton use = new FlatButton("Use profile"), keep = new FlatButton("Keep them") { Quiet = true }, copy = new FlatButton("Duplicate") { Quiet = true }, delete = new FlatButton("Delete") { Quiet = true }, add = new FlatButton("New profile");
+        readonly TextBox name = new TextBox(); readonly Label status = new Label(), note = new Label(), gamesHead = new Label(), gamesText = new Label();
+        readonly FlatButton use = new FlatButton("Use profile"), games = new FlatButton("Choose…") { Quiet = true, AccessibleName = "Choose programs for this profile" }, keep = new FlatButton("Keep them") { Quiet = true }, copy = new FlatButton("Duplicate") { Quiet = true }, delete = new FlatButton("Delete") { Quiet = true }, add = new FlatButton("New profile");
         List<GgConfig> gg = new List<GgConfig>(); string ggProblem, problem; bool filling;
 
         /// <summary>Applies a profile to the headset.</summary>
@@ -153,7 +153,8 @@ namespace ArctisSlim
             Note(status, 15, 84, 660, 18); Note(note, 15, 432, 530, 34);
             summary = new ProfileSummary(all) { Location = new Point(S(18), S(116)), Size = new Size(S(664), S(306)) };
             Place(use, 552, 40, 132); Place(keep, 552, 428, 132); Place(copy, 14, 488, 110); Place(delete, 130, 488, 110);
-            right.Controls.AddRange(new Control[] { name, status, note, summary, use, keep, copy, delete });
+            Note(gamesHead, 361, 356, 200, 20); gamesHead.Font = Theme.Head; gamesHead.ForeColor = Theme.Text; gamesHead.Text = "Switch on with a game"; Note(gamesText, 361, 380, 190, 34); gamesText.AutoEllipsis = true; Place(games, 552, 372, 132); games.Click += delegate { ChooseGames(); };
+            right.Controls.AddRange(new Control[] { gamesHead, gamesText, games, name, status, note, summary, use, keep, copy, delete });
             right.Paint += delegate(object o, PaintEventArgs e) { if (!name.ReadOnly) using (var p = new Pen(name.Focused ? Theme.Accent : Theme.Line, S(1))) e.Graphics.DrawLine(p, name.Left, name.Bottom + S(3), name.Right, name.Bottom + S(3)); };
 
             list.Changed += delegate { problem = null; ShowSelected(); }; list.Activated = delegate { if (use.Visible) UseSelected(); };
@@ -213,7 +214,7 @@ namespace ArctisSlim
             }
             name.ReadOnly = !mine; name.TabStop = mine; use.Text = !mine ? "Import" : r.Active ? "Apply again" : "Use profile"; use.Visible = !r.Active || drift; keep.Visible = drift; copy.Visible = delete.Visible = mine;
             delete.Enabled = Profiles.Names().Length > 1;
-            summary.Show(r.Values, compare);
+            summary.Show(r.Values, compare); gamesHead.Visible = gamesText.Visible = games.Visible = mine; if (mine) ShowGames(r.Name);
             note.Text = drift ? "The headset has other values than this profile, shown in color. They were changed outside this app, for example at the base station."
                 : !mine && r.Gg.OwnCurve ? "The equalizer curve drawn in GG cannot be imported." : !r.Active && ProfileSummary.Differ(r.Values, compare) ? "Values in color differ from the active profile." : "";
             ShowStatus(); right.Invalidate();
@@ -224,6 +225,33 @@ namespace ArctisSlim
             var r = list.Selected; status.ForeColor = problem != null ? Theme.AccentLight : Theme.Muted;
             status.Text = problem ?? (r.Gg != null ? "A configuration from SteelSeries GG. Import it to use it here." : r.Active ? "Active. Every change you make in the settings is saved here automatically." : "Not in use. Click the name to change it.");
         }
+
+        void ShowGames(string profile)
+        {
+            string[] g = Games.Of(profile);
+            gamesText.Text = g.Length == 0 ? "No game chosen" : string.Join(", ", g) + (Options.Background ? "" : "\nOnly while this window is open");
+        }
+
+        // Click a program to add it, click it again to remove it.
+        void ChooseGames()
+        {
+            string profile = list.Selected.Name; string[] mine = Games.Of(profile); var m = Picker.Menu(Theme.Small);
+            foreach (string x in mine) { string g = x; m.Items.Add(new ToolStripMenuItem("Remove " + g.Replace("&", "&&"), null, delegate { Give(g, null); }) { ForeColor = Theme.AccentLight }); }
+            if (mine.Length > 0) m.Items.Add(new ToolStripSeparator());
+            foreach (var x in GameWatch.Running())
+            {
+                string g = x.Key, title = x.Value.Length > 40 ? x.Value.Substring(0, 40) + "…" : x.Value, other = Games.ProfileFor(g); if (Games.Same(other, profile)) continue;
+                m.Items.Add(new ToolStripMenuItem((g + "   " + title + (other == null ? "" : "   (now " + other + ")")).Replace("&", "&&"), null, delegate { Give(g, profile); }) { ForeColor = Theme.Text });
+            }
+            m.Items.Add(new ToolStripSeparator()); m.Items.Add(new ToolStripMenuItem("Another program…", null, delegate { Browse(profile); }) { ForeColor = Theme.Text });
+            m.Closed += delegate { BeginInvoke((Action)m.Dispose); }; m.Show(games, 0, games.Height);
+        }
+        void Browse(string profile)
+        {
+            using (var d = new OpenFileDialog { Title = "Choose the program of the game", Filter = "Programs (*.exe)|*.exe", DereferenceLinks = true })
+                if (d.ShowDialog(FindForm()) == DialogResult.OK) Give(Path.GetFileName(d.FileName), profile);
+        }
+        void Give(string program, string profile) { Games.Assign(program, profile); Changed(null); }
 
         bool Editing { get { return name.Focused && name.Modified; } }
 

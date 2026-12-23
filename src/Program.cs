@@ -17,15 +17,43 @@ namespace ArctisSlim
         {
             bool updated = Array.IndexOf(args, "--updated") >= 0;       // started by the previous version, which is about to exit
             bool hidden = Array.IndexOf(args, "--background") >= 0;     // started with Windows
+            if (args.Length == 1 && args[0] == "--uninstall") return Uninstall();
             if (args.Length > 0 && !updated && !hidden) { AttachConsole(-1); return CommandLine(args); }
             if (hidden && !Options.Background) return 0;
             using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, Name + ".Show"))
+            using (var quit = new EventWaitHandle(false, EventResetMode.AutoReset, Name + ".Quit"))
             using (var one = new Mutex(false, Name))
             {
                 try { if (!one.WaitOne(updated ? 10000 : 0)) { if (!hidden) { AllowSetForegroundWindow(-1); show.Set(); } return 0; } } catch (AbandonedMutexException) { }
                 AppUpdate.CleanUp(AppUpdate.ExePath);
                 Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new Shell(hidden, show));
+                quit.Reset(); Application.Run(new Shell(hidden, updated, show, quit));
+            }
+            return 0;
+        }
+
+        // Started by "Installed apps" in the Windows settings.
+        static int Uninstall()
+        {
+            Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
+            using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) Theme.Scale = g.DpiX / 96f; Theme.Use(Options.ColorTheme);
+            string exe = AppUpdate.ExePath; if (!AppUpdate.Installed) { MessageBox.Show("This copy of Arctis Slim is not installed.", "Arctis Slim"); return 1; }
+            string text = "This removes the app, its shortcuts and its settings, including your profiles. The headset keeps its current settings, and an installed DTS driver stays."
+                + (GgPackage.Ours ? "\n\nThe app added SteelSeries GG for a firmware update. It stays installed. To remove it as well, cancel and use the Updates card first." : "");
+            if (!Ask.Confirm(null, "Uninstall Arctis Slim", text, "Uninstall")) return 1;
+            using (var one = new Mutex(false, Name))
+            {
+                try
+                {
+                    if (!one.WaitOne(0))
+                    {
+                        EventWaitHandle quit; if (EventWaitHandle.TryOpenExisting(Name + ".Quit", out quit)) using (quit) quit.Set();
+                        if (!one.WaitOne(10000)) { MessageBox.Show("Arctis Slim is still running. Close it, then uninstall it again.", "Arctis Slim"); return 1; }
+                    }
+                }
+                catch (AbandonedMutexException) { }
+                Setup.Clear(exe, Environment.GetFolderPath(Environment.SpecialFolder.Programs), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+                Setup.DeleteSelf(exe); one.ReleaseMutex();
             }
             return 0;
         }

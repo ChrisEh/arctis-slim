@@ -52,17 +52,17 @@ namespace ArctisSlim
         public static void Rename(string from, string to)
         {
             var v = Load(from); if (v == null || from == to) return;
-            bool active = string.Equals(Active, from, StringComparison.OrdinalIgnoreCase), same = string.Equals(from, to, StringComparison.OrdinalIgnoreCase);
+            string[] games = Games.Of(from); bool active = string.Equals(Active, from, StringComparison.OrdinalIgnoreCase), same = string.Equals(from, to, StringComparison.OrdinalIgnoreCase);
             if (same) Delete(from);   // the registry ignores case, so the old spelling has to go first
             Save(to, v); if (!same) Delete(from);
-            if (active) Active = to;
+            if (active) Active = to; foreach (string g in games) Games.Assign(g, to);
         }
 
         public static void Delete(string name)
         {
             bool active = string.Equals(Active, name, StringComparison.OrdinalIgnoreCase);
             using (var k = Registry.CurrentUser.CreateSubKey(Key)) k.DeleteValue(name, false);
-            if (active) Active = null;
+            if (active) Active = null; foreach (string g in Games.Of(name)) Games.Assign(g, null);
         }
 
         /// <summary>Stores one changed setting in the active profile. That is how profiles save themselves.</summary>
@@ -112,8 +112,11 @@ namespace ArctisSlim
             return r;
         }
 
-        /// <summary>Applies a profile without a window. Sends only what differs. Returns a problem or null.</summary>
-        public static string Apply(string name)
+        /// <summary>
+        /// Applies a profile without a window. Sends only what differs. Returns a problem or null. Without <paramref name="store"/> the
+        /// base station forgets the values when it loses power, which spares its memory when games switch profiles all day.
+        /// </summary>
+        public static string Apply(string name, bool store = true)
         {
             var p = Load(name); if (p == null) return "There is no profile named \"" + name + "\".";
             var s = Headset.ReadStatus(false); if (s.Settings == null) return "The base station did not answer.";
@@ -125,7 +128,7 @@ namespace ArctisSlim
                 station |= own != null;
                 if (x.Key.Write(x.Value) != x.Value) problem = "Not every setting was confirmed.";
             }
-            if (station && !Headset.Save()) problem = "The settings could not be saved in the base station.";
+            if (station && store && !Headset.Save()) problem = "The settings could not be saved in the base station.";
             Active = name; return problem;
         }
     }

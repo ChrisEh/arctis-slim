@@ -60,18 +60,12 @@ namespace ArctisSlim
             lock (Gate) using (var io = Open())
             {
                 if (io == null) return s;
-                s.StationFound = true;
-                var r = Query(io, 0x41, delegate(byte[] d) { return (d[0] == 2 || d[0] == 4) && d[1] == 2 && d[11] == 0; });
-                s.HeadsetOn = r != null && r[0] == 4;
-                r = Query(io, 0x40, IsLevel);
-                if (r != null && r[0] <= 4) s.Battery = r[0];
-                r = Query(io, 0x42, IsLevel);
-                s.SpareInCharger = r != null && r[0] >= 1 && r[0] <= 4; if (s.SpareInCharger) s.Spare = r[0];
+                ReadBattery(io, s);
                 s.Settings = ReadSettings(io);
                 if (withFirmware)
                 {
                     // [minor, major] pairs: station MCU, station radio, headset MCU, headset radio
-                    r = Query(io, 0x10, delegate(byte[] d) { return d[1] != 0 && d[3] != 0 && d[11] == 0; });
+                    var r = Query(io, 0x10, delegate(byte[] d) { return d[1] != 0 && d[3] != 0 && d[11] == 0; });
                     if (r != null)
                     {
                         s.StationFirmware = r[1] + "." + r[0];
@@ -81,6 +75,22 @@ namespace ArctisSlim
                 }
             }
             return s;
+        }
+
+        /// <summary>Reads only the connection and the batteries, which takes a few milliseconds.</summary>
+        public static Status ReadBattery()
+        {
+            var s = new Status(); lock (Gate) using (var io = Open()) if (io != null) ReadBattery(io, s); return s;
+        }
+        static void ReadBattery(FileStream io, Status s)
+        {
+            s.StationFound = true;
+            var r = Query(io, 0x41, delegate(byte[] d) { return (d[0] == 2 || d[0] == 4) && d[1] == 2 && d[11] == 0; });
+            s.HeadsetOn = r != null && r[0] == 4;
+            r = Query(io, 0x40, IsLevel);
+            if (r != null && r[0] <= 4) s.Battery = r[0];
+            r = Query(io, 0x42, IsLevel);
+            s.SpareInCharger = r != null && r[0] >= 1 && r[0] <= 4; if (s.SpareInCharger) s.Spare = r[0];
         }
 
         /// <summary>Sends one value and reads it back. Returns what the station now reports, or -1.</summary>

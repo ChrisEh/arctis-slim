@@ -9,17 +9,17 @@ using Timer = System.Windows.Forms.Timer;
 
 namespace ArctisSlim
 {
-    sealed class MainForm : Form
+    sealed class MainForm : Frameless
     {
         readonly Dictionary<Adjustable, Input> inputs = new Dictionary<Adjustable, Input>();
         readonly Dictionary<Adjustable, int> pending = new Dictionary<Adjustable, int>();   // newest unsent value per setting; also the lock
         readonly Timer poll = new Timer { Interval = 15000 }, meterTimer = new Timer { Interval = 50 }, volumeTimer = new Timer { Interval = 1000 };
         readonly Shell shell; readonly ToolTip tips = new ToolTip();
-        Slider balance; Toggle autoApp, autoFirmware, autoDriver, background; Label ggText; FlatButton ggButton;
+        Slider balance; Toggle autoApp, autoFirmware, autoDriver, background, batteryWarning; Label ggText; FlatButton ggButton;
         ProfileButton profile; ProfileView view; readonly List<Named> named = new List<Named>();
         bool started;   // the automatic checks for this window have run
         string news; DateTime newsUntil;
-        MicPreview mic; Toggle listen; Meter meter; Label micNote, dtsNote;
+        MicPreview mic; Toggle listen; Meter meter; Label micNote, dtsNote; FlatButton dtsButton; bool dtsBusy, dtsBack, ggBusy; Progress dtsBar, firmwareBar, ggBar;
         Indicators state; Label footer, firmware, firmwareNote, driver, driverNote;
         Label app; FlatButton appButton;
         FlatButton firmwareButton, driverButton;
@@ -28,7 +28,6 @@ namespace ArctisSlim
         bool sending, reading, unsaved, haveFirmware;
 
         static int S(int v) { return Theme.S(v); }
-        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.DarkTitle(Handle); }
 
         public MainForm(Shell shell)
         {
@@ -38,8 +37,11 @@ namespace ArctisSlim
             Text = "Arctis Slim"; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             BackColor = Theme.Back; ForeColor = Theme.Text; Font = Theme.Body; AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(S(1098), S(640)); DoubleBuffered = true;
+            const int top = 18;   // room for the window buttons above the layout, which counts from 0
+            Fit(S(1098), S(640 + top)); Header = S(72 + top); DoubleBuffered = true;
             Build();
+            foreach (Control c in Controls) c.Top += S(top);
+            Controls.Add(new WindowButton(false) { Bounds = new Rectangle(S(1010), 0, S(44), S(30)) }); Controls.Add(new WindowButton(true) { Bounds = new Rectangle(S(1054), 0, S(44), S(30)) });
             // Nothing runs unless the window is in front: no polling behind a game.
             Activated += delegate { Reload(true); ShowVolumes(); ShowGG(); poll.Start(); volumeTimer.Start(); };
             Deactivate += delegate { poll.Stop(); volumeTimer.Stop(); };
@@ -55,9 +57,14 @@ namespace ArctisSlim
 
         void Build()
         {
-            Controls.Add(MakeLabel("Arctis Pro Wireless", Theme.Title, Theme.Text, 20, 10, 236, 30));
-            state = new Indicators { Location = new Point(S(22), S(42)), Size = new Size(S(700), S(22)) }; state.Show(last, "Looking for the base station…"); Controls.Add(state);
+            var name = MakeLabel("Arctis Pro Wireless", Theme.Title, Theme.Text, 20, 10, 236, 30); Controls.Add(name);
+            state = new Indicators { Location = new Point(S(22), S(42)), Size = new Size(S(510), S(22)) }; state.Show(last, "Looking for the base station…"); Controls.Add(state);
             tips.SetToolTip(state, "Headset connection  ·  battery in the headset  ·  battery in the station's charger");
+
+            var warn = MakeLabel("Low battery warning", Theme.Small, Theme.Text, 540, 45, 118, 18); Controls.Add(warn);
+            batteryWarning = new Toggle { Location = new Point(S(662), S(39)), Value = Options.BatteryWarning ? 1 : 0, BackColor = Theme.Back, AccessibleName = "Low battery warning" }; Controls.Add(batteryWarning);
+            batteryWarning.Changed += delegate(int v) { shell.SetBatteryWarning(v == 1); if (v == 1 && !Options.Background) Tell("The battery warning works in the background. Also switch on \"Start with Windows, run in the background\"."); };
+            foreach (Control x in new Control[] { warn, batteryWarning }) tips.SetToolTip(x, "Tells you when one of four bars is left, and again when the battery is almost empty.\nNeeds \"Start with Windows, run in the background\".");
 
             profile = new ProfileButton { Location = new Point(S(262), S(10)), Width = S(280) }; profile.Changed += delegate(int v) { OpenProfiles(v == 1); }; Controls.Add(profile);
             tips.SetToolTip(profile, "Profiles hold the headset, microphone, base station, Bluetooth and DTS settings, but not the volumes");
@@ -68,7 +75,7 @@ namespace ArctisSlim
 
             app = MakeLabel("", Theme.Small, Theme.Muted, 736, 21, 236, 36); app.TextAlign = ContentAlignment.TopRight;
             appButton = MakeButton("Check", 982, 18); appButton.Click += delegate { appAction(); };
-            Controls.AddRange(new Control[] { app, appButton });
+            Controls.AddRange(new Control[] { app, appButton }); Grip(name, state, warn, app);
 
             var c = AddCard("Headset", 20, 72, 342, 200); int y = 42;
             AddWide(c, ref y, "Auto-off: switch headset off after (minutes)", Setting.AutoOff, new Segments(new[] { "Never", "10", "20", "30", "60", "90" }, new[] { 0, 1, 2, 3, 6, 9 }));
@@ -97,6 +104,8 @@ namespace ArctisSlim
 
             c = AddCard("DTS Headphone:X (Game output)", 378, 72, 342, 300); y = 42;
             dtsNote = MakeLabel("", Theme.Small, Theme.Muted, 16, y + 34, 310, 34); dtsNote.Visible = false; c.Controls.Add(dtsNote);
+            dtsNote.Height = S(70); dtsButton = MakeButton("Get DTS", 12, 150); dtsButton.Width = S(140); dtsButton.Visible = false; dtsButton.Click += delegate { GetDts(); }; c.Controls.Add(dtsButton);
+            dtsBar = new Progress { Location = new Point(S(16), S(156)), Size = new Size(S(310), S(5)) }; c.Controls.Add(dtsBar);
             AddToggle(c, ref y, "7.1 surround and sound effects", DtsSetting.Power);
             AddWide(c, ref y, "Surround profile", DtsSetting.Surround, new Segments(new[] { "Game", "Cinema", "Studio" }, new[] { 1, 2, 0 }));
             AddWide(c, ref y, "Stereo profile", DtsSetting.Stereo, new Segments(new[] { "Default", "Small room", "Large room" }, new[] { 3, 1, 2 }));
@@ -116,6 +125,7 @@ namespace ArctisSlim
             firmware = MakeLabel("Firmware", Theme.Small, Theme.Text, 16, 42, 206, 32); firmwareNote = MakeLabel("", Theme.Small, Theme.Muted, 16, 76, 310, 34);
             driver = MakeLabel("Audio driver", Theme.Small, Theme.Text, 16, 122, 206, 32); driverNote = MakeLabel("", Theme.Small, Theme.Muted, 16, 156, 310, 34);
             firmwareButton = MakeButton("Check", 230, 38); driverButton = MakeButton("Check", 230, 118);
+            firmwareBar = new Progress { Location = new Point(S(16), S(111)), Size = new Size(S(310), S(4)) }; ggBar = new Progress { Location = new Point(S(16), S(305)), Size = new Size(S(310), S(4)) }; c.Controls.Add(firmwareBar); c.Controls.Add(ggBar);
             firmwareAction = CheckFirmware; driverAction = CheckDrivers;
             firmwareButton.Click += delegate { firmwareAction(); }; driverButton.Click += delegate { driverAction(); };
             c.Controls.AddRange(new Control[] { firmware, firmwareNote, driver, driverNote, firmwareButton, driverButton });
@@ -126,17 +136,17 @@ namespace ArctisSlim
             autoApp = AddAuto(c, 16, "App", Options.AutoApp, "Installs new versions of this app without asking. They are used from the next start.\nOff: the app only tells you about them.");
             autoFirmware = AddAuto(c, 108, "Firmware", Options.AutoFirmware, "Looks for a newer firmware package and downloads it, about 440 MB, but not on metered connections.\nInstalling it always takes your click. Off: in the background, the app only tells you about it.");
             autoDriver = AddAuto(c, 229, "Driver", Options.AutoDriver, "Looks for headset drivers on Windows Update and tells you.\nWindows installs them after your click.");
-            c.Controls.Add(MakeLabel("Keep running in the background", Theme.Small, Theme.Text, 16, 246, 260, 18));
+            c.Controls.Add(MakeLabel("Start with Windows, run in the background", Theme.Small, Theme.Text, 16, 246, 260, 18));
             ggText = MakeLabel("", Theme.Small, Theme.Text, 16, 284, 206, 18);
             ggButton = MakeButton("Uninstall", 230, 275); ggButton.Quiet = true; ggButton.AccessibleName = "Uninstall SteelSeries GG"; ggButton.Click += delegate { UninstallGG(); };
-            background = new Toggle { Location = new Point(S(284), S(240)), Value = Options.Background ? 1 : 0, AccessibleName = "Keep running in the background" };
-            tips.SetToolTip(background, "Stays in the notification area, starts with Windows and checks once a day, but not during full-screen games.\nOff: the automatic checks run when you open the app.");
+            background = new Toggle { Location = new Point(S(284), S(240)), Value = Options.Background ? 1 : 0, AccessibleName = "Start with Windows and run in the background" };
+            tips.SetToolTip(background, "Starts with Windows and stays in the notification area. Switches profiles for your games, warns about a low battery if you switch that on,\nand checks for updates once a day, but not during full-screen games. Off: all of that only works while this window is open.");
             autoApp.Changed += delegate(int v) { Options.AutoApp = v == 1; if (v == 1 && !AppUpdate.Ready) CheckApp(true); };
             autoFirmware.Changed += delegate(int v) { Options.AutoFirmware = v == 1; if (v == 1 && firmwareButton.Enabled) CheckFirmware(); };
             autoDriver.Changed += delegate(int v) { Options.AutoDriver = v == 1; if (v == 1 && driverButton.Enabled) CheckDrivers(); };
             background.Changed += delegate(int v) { shell.SetBackground(v == 1); };
             c.Controls.AddRange(new Control[] { background, ggText, ggButton }); ShowGG();
-            view = new ProfileView(named) { Location = new Point(0, S(72)), Size = new Size(S(1098), S(538)), Use = UseProfile, Now = CurrentValues, Stored = delegate { profile.Show(Profiles.Active ?? "none"); } }; Controls.Add(view);
+            view = new ProfileView(named) { Location = new Point(0, S(72)), Size = new Size(S(1098), S(538)), Use = UseProfile, Now = CurrentValues, Stored = delegate { profile.Show(Profiles.Active ?? "none"); shell.FollowGames(); } }; Controls.Add(view);
 
             footer = MakeLabel("", Theme.Small, Theme.Muted, 21, 615, 1050, 18); Controls.Add(footer);
         }
@@ -187,7 +197,7 @@ namespace ArctisSlim
         void Background(ThreadStart work) { new Thread(work) { IsBackground = true }.Start(); }
         void OnUi(Action a) { try { if (IsHandleCreated && !IsDisposed) BeginInvoke(a); } catch (InvalidOperationException) { } }
 
-        void Reload(bool withDts)
+        public void Reload(bool withDts)
         {
             if (reading) return;
             reading = true; bool fw = !haveFirmware;
@@ -197,6 +207,7 @@ namespace ArctisSlim
                 try { s = Headset.ReadStatus(fw); } catch (Exception e) { s = new Status(); error = e.Message; }
                 Dictionary<DtsSetting, int> d = null; string dtsError = null;
                 try { if (withDts) d = Dts.Read(); } catch (Exception e) { dtsError = e.Message; }
+                try { if (d != null) DtsDriver.KeepFromGG(); } catch (Exception) { }   // it can still be downloaded
                 bool gg = Process.GetProcessesByName("SteelSeriesEngine").Length > 0;
                 OnUi(delegate { reading = false; Show(s, gg, error); if (withDts) { ShowDts(d, dtsError); EnsureProfile(); } ShowProfile(); Start(); });
             });
@@ -225,12 +236,15 @@ namespace ArctisSlim
         }
 
         /// <summary>Shows a message in the footer long enough to be read, although the footer is refreshed all the time.</summary>
+        public void ShowBatteryWarning() { batteryWarning.Value = Options.BatteryWarning ? 1 : 0; }
+
         void Tell(string text) { news = text; newsUntil = DateTime.UtcNow.AddSeconds(12); footer.Text = text; }
 
         void ShowDts(Dictionary<DtsSetting, int> d, string error)
         {
-            dtsNote.Visible = d == null;
-            if (d == null) dtsNote.Text = error != null ? "DTS did not answer: " + error : !Dts.Installed ? "The DTS driver is not installed. It comes with SteelSeries GG." : "The headset's Game output was not found.";
+            if (dtsBusy) return;
+            bool missing = d == null && error == null && !Dts.Installed; dtsNote.Visible = d == null; dtsButton.Visible = missing || error != null; dtsButton.Text = missing ? "Get DTS" : "Repair DTS";
+            if (d == null) dtsNote.Text = error != null ? "The DTS driver does not answer. Installing it again usually helps. (" + error + ")" : missing ? "The DTS driver is not installed. The app can " + (DtsDriver.Kept ? "add it again from its own copy." : "download it from SteelSeries (26 MB). GG is not needed.") : "The headset's Game output was not found.";
             lock (pending)
                 foreach (var x in DtsSetting.All)
                 {
@@ -238,11 +252,32 @@ namespace ArctisSlim
                     if (d == null) inputs[x].Enabled = false;
                 }
             if (d != null) DtsEnabled();
-            foreach (Control c in dtsNote.Parent.Controls) if (c.Top > S(70) && c != dtsNote) c.Visible = d != null;
+            foreach (Control c in dtsNote.Parent.Controls) if (c.Top > S(70) && c != dtsNote && c != dtsButton && c != dtsBar) c.Visible = d != null;
+            if (d != null && dtsBack) { dtsBack = false; if (Profiles.Active != null) UseProfile(Profiles.Active); }   // a fresh driver starts with its own values
         }
 
         // The profiles only matter while DTS is on, as in GG.
         void DtsEnabled() { foreach (var x in DtsSetting.All) inputs[x].Enabled = x == DtsSetting.Power || inputs[DtsSetting.Power].Value == 1; }
+
+        void DtsStep(string text, int percent) { OnUi(delegate { dtsNote.Text = text; dtsBar.Show(percent); }); }
+
+        // Straight from SteelSeries, without GG. Also repairs a driver that does not answer.
+        void GetDts()
+        {
+            if (dtsBusy) return; dtsBusy = true; dtsButton.Visible = false; dtsNote.Visible = true; dtsNote.Text = "Preparing…";
+            Background(delegate
+            {
+                string problem = null;
+                try
+                {
+                    DtsDriver.Fetch(delegate(int p) { DtsStep("Downloading the DTS driver from SteelSeries… " + p + " %", p); });
+                    DtsStep("Installing the DTS driver. Please allow it when Windows asks. All sound stops for a few seconds.", -1);
+                    if (!DtsDriver.Install()) problem = "DTS was not installed, because Windows was not allowed to do it.";
+                }
+                catch (Exception e) { problem = "DTS was not installed: " + e.Message; }
+                OnUi(delegate { dtsBusy = false; dtsBack = problem == null; dtsBar.Show(-1); Tell(problem ?? "DTS is installed. It does not need SteelSeries GG."); Reload(true); });
+            });
+        }
 
         // ---- profiles ----------------------------------------------------------------------------------
 
@@ -372,6 +407,8 @@ namespace ArctisSlim
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            // Leaving now would lose track of what is being installed, and GG would stay behind.
+            if (e.CloseReason != CloseReason.WindowsShutDown && (ggBusy || dtsBusy)) { e.Cancel = true; Tell("Please wait until the installation is done. You can minimize this window."); return; }
             base.OnFormClosing(e); StopListening();
             // Finish a change made right before closing, for at most two seconds.
             for (int i = 0; i < 40; i++) { lock (pending) if (!sending) break; Thread.Sleep(50); }
@@ -444,7 +481,7 @@ namespace ArctisSlim
 
         void CheckFirmware()
         {
-            Busy(firmwareButton, firmwareNote, "Checking…");
+            if (ggBusy) return; Busy(firmwareButton, firmwareNote, "Checking…");
             Background(delegate
             {
                 try
@@ -458,9 +495,10 @@ namespace ArctisSlim
 
         void ShowFirmware(string gg, string[] have, Release r)
         {
-            if (r != null && Options.AutoFirmware && !Moment.Metered) DownloadRelease(r);
+            if (ggBusy) return;
+            if (r != null && Options.AutoFirmware && !Moment.Metered) DownloadRelease(r, false);
             else if (r != null)
-                Offer(firmwareButton, firmwareNote, "GG " + r.Version + " is available" + (gg == null ? ". It holds the firmware and is removed again afterwards." : " (you have " + gg + "). Firmware ships inside it."), "Download", delegate { DownloadRelease(r); }, true);
+                Offer(firmwareButton, firmwareNote, "GG " + r.Version + " is available" + (gg == null ? ". It holds the firmware and is removed again afterwards." : " (you have " + gg + "). Firmware ships inside it."), "Install", delegate { DownloadRelease(r, true); }, true);
             else if (gg == null)
                 Offer(firmwareButton, firmwareNote, "Up to date with GG " + Options.FirmwareFrom + ", the newest release.", "Check", CheckFirmware, true);
             else if (have == null)
@@ -477,32 +515,38 @@ namespace ArctisSlim
                 Offer(firmwareButton, firmwareNote, "GG has station " + have[0] + ", headset " + have[1] + ". GG does the flashing.", "Open GG", OpenGG, true);
         }
 
-        // Only reached for a GG this app added for the update.
-        void RemoveGG()
+        // Only one installation or removal at a time.
+        bool TakeGG() { if (ggBusy) return false; ggBusy = true; ggButton.Enabled = false; return true; }
+        void FreeGG() { ggBusy = false; ggButton.Enabled = true; firmwareBar.Show(-1); ggBar.Show(-1); ShowGG(); Reload(true); }
+        void Step(string text, int percent) { OnUi(delegate { firmwareNote.Text = text + (percent < 0 ? "" : " " + percent + " %"); firmwareBar.Show(percent); }); }
+
+        /// <summary>Only reached for a GG this app added for the update.</summary>
+        public void RemoveGG()
         {
-            Busy(firmwareButton, firmwareNote, "The firmware is up to date. Removing GG, which was only added for it…");
+            if (!TakeGG()) return; const string text = "The firmware is up to date. Removing GG, which was only added for it…";
+            Busy(firmwareButton, firmwareNote, text);
             Background(delegate
             {
-                string text = null; bool gone = false;
-                try { gone = GgPackage.Remove(); } catch (Exception e) { text = "GG was not removed: " + e.Message; }
-                OnUi(delegate { if (gone) Offer(firmwareButton, firmwareNote, "The firmware is up to date and GG is removed.", "Check", CheckFirmware, true); else Offer(firmwareButton, firmwareNote, text ?? "GG is still installed.", "Remove GG", RemoveGG, true); });
+                string problem = null; bool gone = false;
+                try { gone = GgPackage.Remove(delegate(int p) { Step(text, p); }); } catch (Exception e) { problem = "GG was not removed: " + e.Message; }
+                OnUi(delegate { FreeGG(); if (gone) Offer(firmwareButton, firmwareNote, "The firmware is up to date and GG is removed.", "Check", CheckFirmware, true); else Offer(firmwareButton, firmwareNote, problem ?? "GG is still installed.", "Remove GG", RemoveGG, true); });
             });
         }
 
         void ShowGG()
         {
-            string gg = Updates.InstalledGG(); if (!ggButton.Enabled) return;   // the uninstaller is open
+            string gg = Updates.InstalledGG(); if (ggBusy) return;
             ggText.Text = gg == null ? "SteelSeries GG is not installed" : "SteelSeries GG " + gg; ggText.ForeColor = gg == null ? Theme.Muted : Theme.Text; ggButton.Visible = gg != null;
         }
 
         void UninstallGG()
         {
             string gg = Updates.InstalledGG(); if (gg == null) { ShowGG(); return; }
-            string text = "This opens the uninstaller of SteelSeries GG " + gg + ". It removes GG for all your SteelSeries devices, with features such as Sonar.\n\n"
-                + "DTS Headphone:X came with GG. It is not known whether its driver stays. If it does not, the DTS settings stop working."
+            string text = "This removes SteelSeries GG " + gg + " for all your SteelSeries devices, with features such as Sonar. No other window opens, but Windows asks for permission."
+                + (Dts.Installed ? "\n\nDTS stays on this PC and keeps working without GG." : "")
                 + (File.Exists(GgConfigs.Database) ? "\n\nTo keep your GG configurations, import them into profiles first." : "");
-            if (!Ask.Confirm(this, "Uninstall SteelSeries GG", text, "Uninstall GG")) return;
-            ggButton.Enabled = false; ggText.Text = "Waiting for GG's uninstaller…"; var s = last;
+            if (!Ask.Confirm(this, "Uninstall SteelSeries GG", text, "Uninstall GG") || !TakeGG()) return;
+            ggText.Text = "Removing SteelSeries GG…"; var s = last;
             Background(delegate
             {
                 bool gone = false; string problem = null;
@@ -510,36 +554,44 @@ namespace ArctisSlim
                 {
                     // Remember the firmware level, so that later releases can still be offered without GG.
                     var have = Updates.BundledFirmware(); if (have != null && have[0] == s.StationFirmware && have[1] == s.HeadsetFirmware) Options.FirmwareFrom = gg;
-                    gone = GgPackage.Uninstall();
+                    gone = GgPackage.Uninstall(delegate(int p) { OnUi(delegate { ggText.Text = "Removing SteelSeries GG… " + p + " %"; ggBar.Show(p); }); });
                 }
                 catch (Exception e) { problem = e.Message; }
                 OnUi(delegate
                 {
-                    ggButton.Enabled = true; ShowGG(); Tell(problem != null ? "GG was not uninstalled: " + problem : gone ? "SteelSeries GG is uninstalled." : "SteelSeries GG is still installed.");
-                    if (gone) Offer(firmwareButton, firmwareNote, "", "Check", CheckFirmware, true); Reload(true);
+                    FreeGG(); Tell(problem != null ? "GG was not uninstalled: " + problem : gone ? "SteelSeries GG is uninstalled." : "SteelSeries GG is still installed.");
+                    if (gone) Offer(firmwareButton, firmwareNote, "", "Check", CheckFirmware, true);
                 });
             });
         }
 
-        void DownloadRelease(Release r)
+        // One click does it all: download, install without a window, compare, and remove GG again if it was only added for this.
+        // An automatic check stops after the download, so that Windows never asks for permission out of nowhere.
+        void DownloadRelease(Release r, bool install)
         {
             Busy(firmwareButton, firmwareNote, "Downloading…");
             Background(delegate
             {
                 try
                 {
-                    string file = Updates.Download(r, delegate(int p) { OnUi(delegate { firmwareNote.Text = p < 100 ? "Downloading… " + p + " %" : "Checking the signature…"; }); });
-                    OnUi(delegate { Offer(firmwareButton, firmwareNote, "GG " + r.Version + " is downloaded and verified. It holds the firmware.", "Install GG", delegate { InstallGG(file); }, true); });
+                    string file = Updates.Download(r, delegate(int p) { if (p < 100) Step("Downloading GG " + r.Version + "…", p); else Step("Checking the signature…", -1); });
+                    OnUi(delegate { firmwareBar.Show(-1); if (install) InstallGG(file); else Offer(firmwareButton, firmwareNote, "GG " + r.Version + " with the firmware is downloaded and verified.", "Install", delegate { InstallGG(file); }, true); });
                 }
-                catch (Exception e) { OnUi(delegate { Offer(firmwareButton, firmwareNote, "Download failed: " + e.Message, "Try again", delegate { DownloadRelease(r); }, true); }); }
+                catch (Exception e) { OnUi(delegate { firmwareBar.Show(-1); Offer(firmwareButton, firmwareNote, "Download failed: " + e.Message, "Try again", delegate { DownloadRelease(r, install); }, true); }); }
             });
         }
 
-        void InstallGG(string file)
+        public void InstallGG(string file)
         {
-            try { GgPackage.Install(file, delegate { OnUi(CheckFirmware); }); Busy(firmwareButton, firmwareNote, "Waiting for the installer. Keep this window open."); }
-            catch (Exception e) { firmwareNote.Text = "Could not start the installer: " + e.Message; }
+            if (!TakeGG()) return; Busy(firmwareButton, firmwareNote, "Installing GG in the background. Please allow it when Windows asks.");
+            Background(delegate
+            {
+                string problem = null;
+                try { GgPackage.Install(file, delegate(int p) { Step("Installing GG in the background…", p); }); } catch (Exception e) { problem = "GG was not installed: " + e.Message; }
+                OnUi(delegate { FreeGG(); if (problem == null) CheckFirmware(); else Offer(firmwareButton, firmwareNote, problem, "Try again", delegate { if (File.Exists(file)) InstallGG(file); else CheckFirmware(); }, true); });
+            });
         }
+
         void OpenGG()
         {
             try { Process.Start(new ProcessStartInfo(Path.Combine(Updates.GGFolder, "SteelSeriesGG.exe")) { UseShellExecute = true }); Offer(firmwareButton, firmwareNote, "Follow the update prompt in GG, keep both USB cables in, then check again.", "Check", CheckFirmware, true); }

@@ -107,6 +107,9 @@ namespace ArctisSlim
             Directory.CreateDirectory(dir);
             string file = Path.Combine(dir, "SteelSeriesGG-" + Regex.Replace(r.Version, @"[^\d.]", "") + ".exe");
             if (File.Exists(file) && Verify(file, r.Md5) == null) return file;   // already here from an earlier check
+            // A copy the user downloaded is as good, if it is the same file. It is copied, because ours is deleted after use.
+            string own = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "SteelSeriesGG" + Regex.Replace(r.Version, @"[^\d.]", "") + "Setup.exe");
+            if (File.Exists(own) && Verify(own, r.Md5) == null) { File.Copy(own, file, true); return file; }
             var rq = (HttpWebRequest)WebRequest.Create(r.Url);
             rq.UserAgent = "Mozilla/5.0"; rq.Timeout = 20000; rq.ReadWriteTimeout = 30000;
             using (var rs = rq.GetResponse())
@@ -159,7 +162,7 @@ namespace ArctisSlim
             return null;
         }
 
-        static bool SignatureValid(string file)
+        internal static bool SignatureValid(string file)
         {
             var fi = new FileInfoW { Size = Marshal.SizeOf(typeof(FileInfoW)), Path = file };
             IntPtr p = Marshal.AllocHGlobal(fi.Size);

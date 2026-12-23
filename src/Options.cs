@@ -37,6 +37,19 @@ namespace ArctisSlim
             }
         }
 
+        /// <summary>Lifts a block set in the Task Manager, for someone who switches the background mode on again.</summary>
+        public static void AllowStart() { using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", true)) if (k != null) k.DeleteValue(RunName, false); }
+
+        /// <summary>While a game has switched the profile: the one to return to and the one of the game. Otherwise null.</summary>
+        public static string[] GameReturn
+        {
+            get { using (var k = Registry.CurrentUser.OpenSubKey(Root)) { var v = k == null ? null : k.GetValue("GameReturn") as string[]; return v != null && v.Length == 2 ? v : null; } }
+            set { using (var k = Registry.CurrentUser.CreateSubKey(Root)) if (value == null) k.DeleteValue("GameReturn", false); else k.SetValue("GameReturn", value); }
+        }
+
+        /// <summary>Warn about a low headset battery. Off at first. The warning is part of the background mode.</summary>
+        public static bool BatteryWarning { get { return Get("BatteryWarning"); } set { Set("BatteryWarning", value); } }
+
         /// <summary>Points the Windows start entry to this file if the app was installed or moved.</summary>
         public static void RefreshStart()
         {

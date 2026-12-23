@@ -28,7 +28,8 @@ namespace ArctisSlim
         }
 
         [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attribute, ref int value, int size);
-        public static void DarkTitle(IntPtr window) { int on = 1; DwmSetWindowAttribute(window, 20, ref on, 4); }
+        /// <summary>Dark, with round corners. The thin line around it only stays for a dialog, which would blend into the window behind it. Windows 10 ignores what it does not know.</summary>
+        public static void Frame(IntPtr window, bool dialog) { int dark = 1, round = 2, line = dialog ? ColorTranslator.ToWin32(Mix(Line, Muted, 0.35f)) : -2; DwmSetWindowAttribute(window, 20, ref dark, 4); DwmSetWindowAttribute(window, 33, ref round, 4); DwmSetWindowAttribute(window, 34, ref line, 4); }
 
         public static float Scale = 1f;
         public static int S(int v) { return (int)Math.Round(v * Scale); }
@@ -226,6 +227,20 @@ namespace ArctisSlim
         }
     }
 
+    /// <summary>A thin bar for a download or an installation, visible only while one runs.</summary>
+    sealed class Progress : Control
+    {
+        int percent;
+        public Progress() { SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true); TabStop = false; BackColor = Theme.Card; Visible = false; AccessibleRole = AccessibleRole.ProgressBar; AccessibleName = "Progress"; }
+        /// <summary>Shows 0 to 100, or hides the bar for a negative value.</summary>
+        public void Show(int value) { Visible = value >= 0; if (value == percent) return; percent = value; AccessibleDescription = value + " %"; Invalidate(); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias; var r = new RectangleF(0, 0, Width - 1, Height - 1); Theme.Fill(e.Graphics, Theme.Line, r, r.Height / 2);
+            if (percent > 0) Theme.Fill(e.Graphics, Theme.AccentDark, Theme.AccentLight, new RectangleF(0, 0, Math.Max(r.Height, r.Width * Math.Min(100, percent) / 100), r.Height), r.Height / 2);
+        }
+    }
+
     /// <summary>A row of options, one selected. Values map options to what the station expects.</summary>
     sealed class Segments : Input
     {
@@ -270,9 +285,11 @@ namespace ArctisSlim
         readonly string[] names;
         public Picker(string[] names) { this.names = names; Height = Theme.S(28); Cursor = Cursors.Hand; }
         public override string Say(int v) { return v < names.Length ? names[v] : "Preset " + v; }
+        /// <summary>An empty menu in the look of the app.</summary>
+        public static ContextMenuStrip Menu(Font font) { return new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new Dark()), ShowImageMargin = false, Font = font, ForeColor = Theme.Text }; }
         void Open()
         {
-            var m = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new Dark()), ShowImageMargin = false, Font = Font, ForeColor = Theme.Text };
+            var m = Menu(Font);
             for (int i = 0; i < names.Length; i++)
             {
                 int v = i;

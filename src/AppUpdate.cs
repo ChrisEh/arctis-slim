@@ -103,7 +103,7 @@ namespace ArctisSlim
             if (problem != null) { File.Delete(file); throw new InvalidDataException(problem); }
         }
 
-        static Version FileVersion(string file) { try { return AssemblyName.GetAssemblyName(file).Version; } catch (BadImageFormatException) { return null; } }
+        internal static Version FileVersion(string file) { try { return AssemblyName.GetAssemblyName(file).Version; } catch (BadImageFormatException) { return null; } }
 
         /// <summary>Puts <paramref name="fresh"/> in place of <paramref name="exe"/> and starts it. If that fails, the old file is back.</summary>
         public static void Replace(string exe, string fresh, Action<string> start)
@@ -142,7 +142,7 @@ namespace ArctisSlim
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true));
             foreach (string f in shortcutFolders)
             {
-                dynamic s = shell.CreateShortcut(Path.Combine(f, "Arctis Slim.lnk"));
+                dynamic s = shell.CreateShortcut(Path.Combine(f, Setup.Shortcut));
                 s.TargetPath = to; s.WorkingDirectory = folder; s.IconLocation = to + ",0"; s.Description = "Arctis Pro Wireless settings"; s.Save();
             }
             return to;
