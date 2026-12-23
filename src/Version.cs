@@ -3,5 +3,5 @@ using System.Reflection;
 [assembly: AssemblyTitle("Arctis Slim")]
 [assembly: AssemblyProduct("Arctis Slim")]
 [assembly: AssemblyDescription("Small control app for the Arctis Pro Wireless")]
-// The release tag must be this version: 1.2.0.0 is released as v1.2.0.
-[assembly: AssemblyVersion("1.2.0.0")]
+// The release tag must be this version: 1.3.0.0 is released as v1.3.0.
+[assembly: AssemblyVersion("1.3.0.0")]

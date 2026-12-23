@@ -27,11 +27,11 @@ namespace ArctisSlim
             if (Directory.GetFileSystemEntries(folder).Length == 0) Directory.Delete(folder);
         }
 
-        /// <summary>For the start and end of the app. In background mode a package that waits for its installation is kept.</summary>
+        /// <summary>For the start and end of the app. A package that waits for its installation is kept if one would be downloaded again.</summary>
         public static void Tidy()
         {
             Version have; string gg = Updates.InstalledGG();
-            try { DeleteDownloads(DownloadFolder, !Options.Background ? null : gg != null && Version.TryParse(gg, out have) ? have : new Version(0, 0)); }
+            try { DeleteDownloads(DownloadFolder, !Options.Background && !Options.AutoFirmware ? null : gg != null && Version.TryParse(gg, out have) ? have : new Version(0, 0)); }
             catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
 
@@ -72,11 +72,34 @@ namespace ArctisSlim
         public static bool Remove()
         {
             if (!Ours) return false;
-            string exe = Path.Combine(Updates.GGFolder, "uninst.exe"), problem = Updates.VerifySigner(exe);
-            if (problem != null) throw new InvalidDataException(problem);
-            using (var p = Process.Start(new ProcessStartInfo(exe, "/S") { UseShellExecute = true })) if (p != null) p.WaitForExit();
+            RunUninstaller("/S");
             // The uninstaller continues in a copy of itself, so its result counts and not its exit.
             for (int i = 0; i < 180 && Updates.InstalledGG() != null; i++) Thread.Sleep(1000);
+            if (Updates.InstalledGG() != null) return false;
+            Options.AddedGG = 0; return true;
+        }
+
+        static void RunUninstaller(string arguments)
+        {
+            string exe = Path.Combine(Updates.GGFolder, "uninst.exe"), problem = Updates.VerifySigner(exe);
+            if (problem != null) throw new InvalidDataException(problem);
+            using (var p = Process.Start(new ProcessStartInfo(exe, arguments) { UseShellExecute = true })) if (p != null) p.WaitForExit();
+        }
+
+        /// <summary>
+        /// Opens the uninstaller of any GG, for someone who asked for exactly that. It runs visibly, so it can be cancelled there.
+        /// Waits until it has ended and returns whether GG is gone.
+        /// </summary>
+        public static bool Uninstall()
+        {
+            try { RunUninstaller(""); }
+            catch (System.ComponentModel.Win32Exception e) { if (e.NativeErrorCode == 1223) return false; throw; }   // admin rights declined
+            // An NSIS uninstaller continues in a temporary copy of itself, called Au_.exe or Un_A.exe.
+            for (int quiet = 0; quiet < 6; quiet++)
+            {
+                Thread.Sleep(500);
+                foreach (var p in Process.GetProcesses()) using (p) if (Regex.IsMatch(p.ProcessName, "^([A-Z]u_|Un_[A-Z])$")) quiet = -1;
+            }
             if (Updates.InstalledGG() != null) return false;
             Options.AddedGG = 0; return true;
         }

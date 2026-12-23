@@ -36,8 +36,60 @@ static class SelfTest
         Is("auto-off 90 min accepted", true, Setting.AutoOff.Accepts(9)); Is("auto-off 40 min refused", false, Setting.AutoOff.Accepts(4));
         Is("timeout 90 s accepted", true, Setting.Timeout.Accepts(9)); Is("timeout 100 s refused", false, Setting.Timeout.Accepts(10)); Is("timeout 0 refused", false, Setting.Timeout.Accepts(0));
         Is("out of range write throws", true, Throws(delegate { Headset.Write(Setting.Sidetone, 99); }));
-        AppTests(); MixerTests(); CleanupTests();
+        AppTests(); MixerTests(); CleanupTests(); ProfileTests(); GgConfigTests();
         Console.WriteLine(failed == 0 ? "ALL PASSED" : failed + " FAILED"); return failed;
+    }
+
+    static void ProfileTests()
+    {
+        string root = Options.Root; Options.Root = @"Software\ArctisSlimSelfTest";
+        try
+        {
+            var v = Profiles.Parse("sidetone=5 dts=1 bass=25 timeout=9");
+            Is("profile: text survives a round trip", "sidetone=5 timeout=9 dts=1 bass=25", Profiles.Write(v));
+            Is("profile: damaged entries are left out", "limiter=1", Profiles.Write(Profiles.Parse("sidetone=99 limiter=1 x=2 eq bass= autooff=4 =")));
+            Is("profile: volumes are not part of it", 0, Profiles.Parse("gamevolume=100 chatvolume=100").Count);
+            Is("profile: none at first", 0, Profiles.Names().Length); Is("profile: none active", null, Profiles.Active);
+            Profiles.Save(@"Game \ night & more", v); Profiles.Active = @"Game \ night & more";
+            Is("profile: odd name is kept", @"Game \ night & more", Profiles.Active);
+            Profiles.Active = @"GAME \ night & more"; Is("profile: active in its own spelling", @"Game \ night & more", Profiles.Active);
+            Is("profile: name taken, other case", true, Profiles.Problem(@"GAME \ night & more", null) != null);
+            Is("profile: own name is fine", null, Profiles.Problem(@"GAME \ night & more", @"Game \ night & more"));
+            Is("profile: empty name refused", true, Profiles.Problem("", null) != null && Profiles.Problem(" a", null) != null);
+            Is("profile: long name refused", true, Profiles.Problem(new string('x', 41), null) != null);
+            Is("profile: free name", @"Game \ night & more 2", Profiles.Unique(@"Game \ night & more"));
+            Profiles.Save("Late 2", v); Is("profile: counts on", "Late 3", Profiles.Unique("Late 2")); Is("profile: free name with a number stays", "Late 4", Profiles.Unique("Late 4")); Profiles.Delete("Late 2");
+            Profiles.Rename(@"Game \ night & more", @"GAME \ night & more"); Is("profile: new spelling", @"GAME \ night & more", string.Join("|", Profiles.Names()));
+            Profiles.Rename(@"GAME \ night & more", "Voice"); Is("profile: renamed and still active", "Voice", Profiles.Active);
+            Is("profile: values follow the name", "sidetone=5 timeout=9 dts=1 bass=25", Profiles.Write(Profiles.Load("Voice")));
+            Profiles.Keep(Setting.Sidetone, 8); Profiles.Keep(Setting.Limiter, 1); Is("profile: a change is saved by itself", "sidetone=8 limiter=1 timeout=9 dts=1 bass=25", Profiles.Write(Profiles.Load("Voice")));
+            Profiles.Save("Other", v); Profiles.Keep(Setting.Sidetone, 3); Is("profile: only the active one is changed", "sidetone=5 timeout=9 dts=1 bass=25", Profiles.Write(Profiles.Load("Other"))); Profiles.Delete("Other");
+            Profiles.Keep(VolumeSetting.Game, 40); Is("profile: a volume is not saved", false, Profiles.Write(Profiles.Load("Voice")).Contains("volume"));
+            Options.Migrate(); Is("switches: all off for a new user", "False False False", Options.AutoApp + " " + Options.AutoFirmware + " " + Options.AutoDriver);
+            Options.AutoApp = true; Options.Migrate(); Is("switches: independent of each other", "True False False", Options.AutoApp + " " + Options.AutoFirmware + " " + Options.AutoDriver);
+            using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(Options.Root)) { k.DeleteValue("AutoFirmware"); k.DeleteValue("AutoDriver"); k.SetValue("Background", 1); }
+            Options.Migrate(); Is("switches: the old single switch is taken over", "True True True", Options.AutoApp + " " + Options.AutoFirmware + " " + Options.AutoDriver);
+            Profiles.Delete("Voice"); Is("profile: deleted", 0, Profiles.Names().Length); Is("profile: deleted is not active", null, Profiles.Active);
+            Is("profile: applying a missing one is refused", true, Profiles.Apply("Voice") != null);
+        }
+        finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(Options.Root, false); Options.Root = root; }
+    }
+
+    static void GgConfigTests()
+    {
+        string json = "{\"sidetone\":{\"value\":7},\"volume_limiter\":{\"value\":1},\"off_time\":{\"value\":3},\"display_timeout\":{\"value\":9},\"screensaver_mode\":{\"value\":2},\"equalizer\":{\"preset\":4,\"band_100\":6},"
+            + "\"mute_mic_brightness\":{\"value\":10},\"oled_brightness\":{\"value\":8},\"bt_startup_mode\":{\"value\":1},\"bt_gamemute_pref\":{\"value\":0},\"dts_hpx_v2_surround\":{\"state\":1},\"dts_hpx_v2_room_model\":{\"room\":2},"
+            + "\"dts_hpx_v2_stereo\":{\"mode\":1},\"dts_hpx_v2_bass_enhancement\":{\"enabled\":1,\"level\":50},\"dts_hpx_v2_dialogue_enhancement\":{\"enabled\":0,\"level\":25}}";
+        var c = GgConfigs.Parse("A", json);
+        Is("GG import: all settings", "sidetone=7 limiter=1 autooff=3 eq=4 mutelight=10 brightness=8 timeout=9 idlemode=2 btautostart=1 btmutegame=0 dts=1 surround=2 stereo=1 bass=50 dialogue=0", Profiles.Write(c.Values));
+        Is("GG import: flat curve is not mentioned", false, c.OwnCurve); Is("GG import: own curve is mentioned", true, GgConfigs.Parse("A", "{\"equalizer\":{\"preset\":6,\"band_100\":9}}").OwnCurve);
+        Is("GG import: odd values are left out", "limiter=0", Profiles.Write(GgConfigs.Parse("A", "{\"sidetone\":{\"value\":70},\"volume_limiter\":{\"value\":0},\"off_time\":{\"value\":5},\"surround\":7}").Values));
+        Is("GG import: missing database is an error", true, Throws(delegate { GgConfigs.Read(@"C:\does\not\exist.db"); }));
+        if (!File.Exists(GgConfigs.Database)) { Console.WriteLine("skip  GG import: no GG database on this PC"); return; }
+        var before = new FileInfo(GgConfigs.Database); var w = System.Diagnostics.Stopwatch.StartNew(); var all = GgConfigs.Read(GgConfigs.Database); w.Stop();
+        var after = new FileInfo(GgConfigs.Database);
+        Is("GG import: real database is unchanged", before.Length + " " + before.LastWriteTimeUtc.Ticks, after.Length + " " + after.LastWriteTimeUtc.Ticks);
+        Console.WriteLine("info  GG import: " + all.Count + " configuration(s) in " + w.ElapsedMilliseconds + " ms"); foreach (var x in all) Console.WriteLine("info  " + x.Name + ": " + Profiles.Write(x.Values));
     }
 
     static AppRelease App(string json, string have) { return AppUpdate.Parse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json)), new Version(have)); }

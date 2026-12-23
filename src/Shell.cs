@@ -29,7 +29,7 @@ namespace ArctisSlim
             IntPtr force = ui.Handle;   // work from other threads is passed through this handle
             ThreadPool.RegisterWaitForSingleObject(showRequest, delegate { OnUi(ShowWindow); }, null, Timeout.Infinite, false);
             timer.Tick += delegate { if (DateTime.UtcNow >= due && !Moment.Busy) Check(false); };
-            Options.RefreshStart(); GgPackage.Tidy(); ApplyBackground();
+            Options.Migrate(); Options.RefreshStart(); GgPackage.Tidy(); ApplyBackground();
             if (!hidden) ShowWindow();
         }
 
@@ -76,9 +76,25 @@ namespace ArctisSlim
         {
             var m = tray.ContextMenuStrip.Items; m.Clear();
             m.Add("Open Arctis Slim", null, delegate { ShowWindow(); });
+            var names = Profiles.Names();
+            if (names.Length > 0)
+            {
+                var sub = new ToolStripMenuItem("Profile"); string on = Profiles.Active; m.Add(sub);
+                foreach (string x in names) { string n = x; sub.DropDownItems.Add(new ToolStripMenuItem(n.Replace("&", "&&"), null, delegate { UseProfile(n); }) { Checked = n == on }); }
+            }
             foreach (var x in notices) { var n = x; m.Add(n.Title + "…", null, delegate { Do(n); }); }
             m.Add(checking ? "Checking for updates…" : "Check for updates now", null, delegate { Check(true); }).Enabled = !checking;
             m.Add(new ToolStripSeparator()); m.Add("Quit", null, delegate { Exit(); });
+        }
+
+        void UseProfile(string name)
+        {
+            if (window != null) { ShowWindow(); window.UseProfile(name); return; }
+            new Thread(delegate()
+            {
+                string problem; try { problem = Profiles.Apply(name); } catch (Exception e) { problem = e.Message; }
+                if (problem != null) OnUi(delegate { Balloon(new Notice { Title = "Profile \"" + name + "\"", Text = problem, Do = ShowWindow }); });
+            }) { IsBackground = true }.Start();
         }
 
         void Do(Notice n) { try { n.Do(); } catch (Exception e) { Balloon(new Notice { Title = "That did not work", Text = e.Message, Do = ShowWindow }); } }
@@ -115,7 +131,7 @@ namespace ArctisSlim
             new Thread(delegate()
             {
                 var found = new List<Notice>(); string problem = null; bool swapped = false;
-                foreach (var step in new Action[] { delegate { swapped = CheckApp(found); }, delegate { CheckFirmware(found); }, delegate { CheckDrivers(found); } })
+                foreach (var step in new Action[] { delegate { swapped = CheckApp(found); }, delegate { CheckFirmware(found); }, delegate { if (manual || Options.AutoDriver) CheckDrivers(found); } })
                 {
                     if (swapped) break;   // the new version does the rest
                     try { step(); } catch (Exception e) { problem = e.Message; }
@@ -136,7 +152,7 @@ namespace ArctisSlim
         {
             if (AppUpdate.Ready) return false;
             var r = AppUpdate.Check(AppUpdate.Current); if (r == null) return false;
-            if (Options.AutoUpdate) return AppUpdate.Apply(r, AppUpdate.ExePath, delegate { }, delegate { });
+            if (Options.AutoApp) return AppUpdate.Apply(r, AppUpdate.ExePath, delegate { }, delegate { });
             found.Add(new Notice { Key = "app" + r.Version, Title = "Arctis Slim " + AppUpdate.Text(r.Version) + " is available", Text = "Click to open the app and update it.", Do = ShowWindow });
             return false;
         }
@@ -144,9 +160,9 @@ namespace ArctisSlim
         void CheckFirmware(List<Notice> found)
         {
             string gg = Updates.InstalledGG();
-            if (gg == null && Options.FirmwareFrom == null) return;   // firmware only comes with GG, and nobody asked to install that
+            if (gg == null && Options.FirmwareFrom == null && !Options.AutoFirmware) return;   // firmware only comes with GG, and nobody asked to install that
             var r = Updates.NewRelease(gg);
-            if (r != null && Options.AutoUpdate && !Moment.Metered)
+            if (r != null && Options.AutoFirmware && !Moment.Metered)
             {
                 string file = Updates.Download(r, delegate { });
                 found.Add(new Notice { Key = "gg" + r.Version, Title = "Install GG " + r.Version, Text = "The package with the headset firmware is downloaded and verified. Click to install it.", Do = delegate { GgPackage.Install(file, delegate { OnUi(delegate { Check(true); }); }); } });

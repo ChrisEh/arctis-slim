@@ -5,12 +5,25 @@ using Microsoft.Win32;
 
 namespace ArctisSlim
 {
-    /// <summary>What this app remembers for the current user. Both switches are off until someone turns them on.</summary>
+    /// <summary>What this app remembers for the current user. All switches are off until someone turns them on.</summary>
     public static class Options
     {
-        const string Root = @"Software\ArctisSlim", Run = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "Arctis Slim";
+        internal static string Root = @"Software\ArctisSlim";   // the tests use another place
+        const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "Arctis Slim";
 
-        public static bool AutoUpdate { get { return Get("AutoUpdate"); } set { Set("AutoUpdate", value); } }
+        /// <summary>Install new versions of this app without asking.</summary>
+        public static bool AutoApp { get { return Get("AutoUpdate"); } set { Set("AutoUpdate", value); } }
+        /// <summary>Look for a newer firmware package and download it. Installing it always takes a click.</summary>
+        public static bool AutoFirmware { get { return Get("AutoFirmware"); } set { Set("AutoFirmware", value); } }
+        /// <summary>Look for headset drivers on Windows Update.</summary>
+        public static bool AutoDriver { get { return Get("AutoDriver"); } set { Set("AutoDriver", value); } }
+
+        /// <summary>Up to 1.2 one switch covered everything. Runs once and keeps what the user had.</summary>
+        public static void Migrate()
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(Root)) if (k.GetValue("AutoFirmware") != null) return;
+            AutoFirmware = AutoApp; AutoDriver = Background;
+        }
 
         /// <summary>Stay in the notification area after the window closes, and start there with Windows.</summary>
         public static bool Background

@@ -30,7 +30,7 @@ namespace ArctisSlim
             return 0;
         }
 
-        // ArctisSlim.exe --status   |   ArctisSlim.exe sidetone=5 brightness=8
+        // ArctisSlim.exe --status   |   ArctisSlim.exe sidetone=5 brightness=8   |   ArctisSlim.exe --profile "Night"
         static int CommandLine(string[] args)
         {
             if (args[0] == "--status")
@@ -44,6 +44,8 @@ namespace ArctisSlim
                 foreach (var x in VolumeSetting.All) Console.WriteLine(x.Key + "=" + x.Read());
                 return s.Settings == null ? 1 : 0;
             }
+            if (args[0] == "--profiles") { string on = Profiles.Active; foreach (string n in Profiles.Names()) Console.WriteLine((n == on ? "* " : "  ") + n); return 0; }
+            if (args[0] == "--profile" && args.Length == 2) { string problem = Profiles.Apply(args[1]); Console.WriteLine(problem ?? "Profile \"" + args[1] + "\" is active."); return problem == null ? 0 : 1; }
             // Check every argument before sending anything.
             var known = new System.Collections.Generic.List<Adjustable>(Setting.All); known.AddRange(DtsSetting.All); known.AddRange(VolumeSetting.All);
             var set = new Adjustable[args.Length]; var val = new int[args.Length];
@@ -54,7 +56,7 @@ namespace ArctisSlim
                 if (set[i] == null || !int.TryParse(p[1], out val[i]) || !set[i].Accepts(val[i])) { Console.WriteLine("Not a valid setting: " + args[i]); return 2; }
             }
             int bad = 0; bool station = false;
-            for (int i = 0; i < args.Length; i++) { int now = set[i].Write(val[i]); station |= set[i] is Setting; Console.WriteLine(set[i].Key + "=" + now); if (now != val[i]) bad = 1; }
+            for (int i = 0; i < args.Length; i++) { int now = set[i].Write(val[i]); station |= set[i] is Setting; Profiles.Keep(set[i], val[i]); Console.WriteLine(set[i].Key + "=" + now); if (now != val[i]) bad = 1; }
             return !station || Headset.Save() ? bad : 1;
         }
     }

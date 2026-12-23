@@ -9,8 +9,9 @@ namespace ArctisSlim
     static class Theme
     {
         public static readonly Color Text = Color.FromArgb(233, 235, 239), Muted = Color.FromArgb(150, 157, 170);
-        /// <summary>These depend on the chosen theme, see <see cref="Use"/>.</summary>
-        public static Color Back, Card, Line, Edge, Accent, AccentLight, AccentDark;
+        /// <summary>The dark surfaces are the same in every theme.</summary>
+        public static readonly Color Back = Color.FromArgb(18, 20, 24), Card = Color.FromArgb(27, 30, 36), Line = Color.FromArgb(58, 63, 73), Edge = Color.FromArgb(40, 44, 53);
+        public static Color Accent, AccentLight, AccentDark;
 
         public static readonly string[] Names = { "Orange", "Purple", "Blue", "Teal", "Pink", "Red" };
         static readonly int[,] Accents = { { 0xFF6A2B, 0xFF9E54, 0xCE4216 }, { 0x9B5CFF, 0xC79AFF, 0x6A32D0 }, { 0x3884FF, 0x78B8FF, 0x1C58D0 }, { 0x14AAA5, 0x5EDCD2, 0x0A7878 }, { 0xF04896, 0xFF8CBE, 0xB6246C }, { 0xEC4040, 0xFF8276, 0xAE2028 } };
@@ -19,26 +20,15 @@ namespace ArctisSlim
 
         static Theme() { Use(0); }
 
-        /// <summary>Switches to a theme. The dark surfaces take on a hint of its color; orange keeps the neutral ones.</summary>
+        /// <summary>Switches the accent color. Open windows only have to be drawn again.</summary>
         public static void Use(int theme)
         {
             if (theme < 0 || theme >= Names.Length) theme = 0;
             Current = theme; Accent = AccentOf(theme, 0); AccentLight = AccentOf(theme, 1); AccentDark = AccentOf(theme, 2);
-            float tint = theme == 0 ? 0 : 0.07f;
-            Back = Mix(Color.FromArgb(18, 20, 24), AccentDark, tint * 0.6f); Card = Mix(Color.FromArgb(27, 30, 36), AccentDark, tint);
-            Line = Mix(Color.FromArgb(58, 63, 73), AccentDark, tint * 1.6f); Edge = Mix(Color.FromArgb(40, 44, 53), AccentDark, tint * 1.6f);
         }
 
-        /// <summary>Gives a window that is already open the colors of another theme.</summary>
-        public static void Apply(Control window, int theme)
-        {
-            Color back = Back, card = Card; Use(theme); Recolor(window, back, card); window.Invalidate(true);
-        }
-        static void Recolor(Control c, Color back, Color card)
-        {
-            if (c.BackColor == back) c.BackColor = Back; else if (c.BackColor == card) c.BackColor = Card;
-            foreach (Control x in c.Controls) Recolor(x, back, card);
-        }
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attribute, ref int value, int size);
+        public static void DarkTitle(IntPtr window) { int on = 1; DwmSetWindowAttribute(window, 20, ref on, 4); }
 
         public static float Scale = 1f;
         public static int S(int v) { return (int)Math.Round(v * Scale); }
@@ -130,6 +120,8 @@ namespace ArctisSlim
         protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); Focus(); }
         protected override bool IsInputKey(Keys k) { return k == Keys.Left || k == Keys.Right || k == Keys.Up || k == Keys.Down || base.IsInputKey(k); }
         protected Color On { get { return Enabled && value >= 0 ? Theme.Accent : Theme.Line; } }
+        /// <summary>A value in words, for the profile view.</summary>
+        public virtual string Say(int v) { return v == 1 ? "On" : "Off"; }
         protected bool ShowFocus { get { return Focused && ShowFocusCues; } }
         protected override void OnPaint(PaintEventArgs e) { e.Graphics.SmoothingMode = SmoothingMode.AntiAlias; Draw(e.Graphics); base.OnPaint(e); }
         protected abstract void Draw(Graphics g);
@@ -239,6 +231,7 @@ namespace ArctisSlim
     {
         readonly string[] names; readonly int[] values;
         public Segments(string[] names, int[] values) { this.names = names; this.values = values; Height = Theme.S(28); Cursor = Cursors.Hand; }
+        public override string Say(int v) { int i = Array.IndexOf(values, v); return i < 0 ? v.ToString() : names[i]; }
         protected override float Target { get { return Math.Max(0, Array.IndexOf(values, Value)); } }
         protected override void OnMouseDown(MouseEventArgs e)
         {
@@ -276,6 +269,7 @@ namespace ArctisSlim
     {
         readonly string[] names;
         public Picker(string[] names) { this.names = names; Height = Theme.S(28); Cursor = Cursors.Hand; }
+        public override string Say(int v) { return v < names.Length ? names[v] : "Preset " + v; }
         void Open()
         {
             var m = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new Dark()), ShowImageMargin = false, Font = Font, ForeColor = Theme.Text };
@@ -300,7 +294,7 @@ namespace ArctisSlim
         {
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             Theme.Fill(g, Theme.Back, r, Theme.S(6)); if (Light > 0) Theme.Stroke(g, Theme.Mix(Theme.Back, Theme.Accent, 0.7f * Light), r, Theme.S(6)); if (ShowFocus) Theme.Stroke(g, Theme.Accent, r, Theme.S(6));
-            string t = Value < 0 ? "" : Value < names.Length ? names[Value] : "Preset " + Value;
+            string t = Value < 0 ? "" : Say(Value);
             TextRenderer.DrawText(g, t, Font, new Rectangle(Theme.S(10), 0, Width - Theme.S(34), Height), Enabled ? Theme.Text : Theme.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
             float x = Width - Theme.S(18), y = Height / 2f - Theme.S(2), a = Theme.S(4);
             using (var p = new Pen(Theme.Muted, Theme.S(2))) g.DrawLines(p, new[] { new PointF(x - a, y), new PointF(x, y + a), new PointF(x + a, y) });
@@ -318,6 +312,8 @@ namespace ArctisSlim
     sealed class FlatButton : Button
     {
         bool over, down;
+        /// <summary>For an action nobody should be drawn to.</summary>
+        public bool Quiet;
         public FlatButton(string text)
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
@@ -330,7 +326,7 @@ namespace ArctisSlim
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; g.Clear(Parent is Card ? Theme.Card : Theme.Back); g.SmoothingMode = SmoothingMode.AntiAlias;
-            bool offer = Enabled && Text != "Check"; float m = Theme.S(4); var r = new RectangleF(m, m, Width - 2 * m - 1, Height - 2 * m - 1);
+            bool offer = Enabled && !Quiet && Text != "Check"; float m = Theme.S(4); var r = new RectangleF(m, m, Width - 2 * m - 1, Height - 2 * m - 1);
             if (offer) { for (int i = 3; i >= 1; i--) Theme.Fill(g, Color.FromArgb(over ? 44 : 28, Theme.Accent), RectangleF.Inflate(r, m * i / 3, m * i / 3), Theme.S(8)); Theme.Fill(g, down ? Theme.AccentDark : Theme.Mix(Theme.AccentDark, Theme.Accent, over ? 0.8f : 0.4f), down ? Theme.Accent : over ? Theme.AccentLight : Theme.Accent, r, Theme.S(6)); }
             else { Theme.Fill(g, !Enabled ? Theme.Edge : Theme.Mix(Theme.Line, Theme.Muted, down ? 0.4f : over ? 0.2f : 0), r, Theme.S(6)); if (over && Enabled) Theme.Stroke(g, Theme.Accent, r, Theme.S(6)); }
             if (Focused && ShowFocusCues) Theme.Stroke(g, Theme.Text, r, Theme.S(6));
@@ -341,6 +337,7 @@ namespace ArctisSlim
     sealed class Card : Panel
     {
         readonly string title;
+        public string Title { get { return title; } }
         public Card(string title) { this.title = title; DoubleBuffered = true; BackColor = Theme.Back; }
         protected override void OnPaint(PaintEventArgs e)
         {
