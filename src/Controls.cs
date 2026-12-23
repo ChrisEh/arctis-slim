@@ -52,6 +52,8 @@ namespace ArctisSlim
     sealed class Slider : Input
     {
         readonly int min, max, step;
+        /// <summary>Fills from the middle, for a balance.</summary>
+        public bool FromMiddle;
         public Slider(int min, int max, int step) { this.min = min; this.max = max; this.step = step; Height = Theme.S(22); Cursor = Cursors.Hand; }
         float R { get { return Theme.S(7); } }
         void FromMouse(int x)
@@ -72,8 +74,9 @@ namespace ArctisSlim
             float cy = Height / 2f, h = Theme.S(4), w = Width - 2 * R, t = Value < 0 ? 0 : Math.Max(0, Math.Min(1, (Value - min) / (float)(max - min)));
             Theme.Fill(g, Theme.Line, new RectangleF(R, cy - h / 2, w, h), h / 2);
             if (Value < 0) return;
-            if (t > 0) Theme.Fill(g, On, new RectangleF(R, cy - h / 2, Math.Max(h, w * t), h), h / 2);
-            float x = R + w * t;
+            float x = R + w * t, from = FromMiddle ? R + w / 2 : R;
+            if (Math.Abs(x - from) >= h) Theme.Fill(g, On, new RectangleF(Math.Min(x, from), cy - h / 2, Math.Abs(x - from), h), h / 2);
+            if (FromMiddle) Theme.Fill(g, Theme.Muted, new RectangleF(R + w / 2 - h / 4, cy - Theme.S(5), h / 2, Theme.S(10)), h / 4);
             using (var b = new SolidBrush(Enabled ? Theme.Text : Theme.Muted)) g.FillEllipse(b, x - R, cy - R, 2 * R, 2 * R);
             if (ShowFocus) using (var p = new Pen(Theme.Accent, Theme.S(2))) g.DrawEllipse(p, x - R, cy - R, 2 * R, 2 * R);
         }

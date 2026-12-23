@@ -99,6 +99,7 @@ namespace ArctisSlim
             string dir = Path.Combine(Path.GetTempPath(), "ArctisSlim");
             Directory.CreateDirectory(dir);
             string file = Path.Combine(dir, "SteelSeriesGG-" + Regex.Replace(r.Version, @"[^\d.]", "") + ".exe");
+            if (File.Exists(file) && Verify(file, r.Md5) == null) return file;   // already here from an earlier check
             var rq = (HttpWebRequest)WebRequest.Create(r.Url);
             rq.UserAgent = "Mozilla/5.0"; rq.Timeout = 20000; rq.ReadWriteTimeout = 30000;
             using (var rs = rq.GetResponse())

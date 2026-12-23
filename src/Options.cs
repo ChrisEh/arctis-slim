@@ -1,0 +1,63 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
+
+namespace ArctisSlim
+{
+    /// <summary>The two choices this app remembers, stored for the current user. Both are off until switched on.</summary>
+    public static class Options
+    {
+        const string Root = @"Software\ArctisSlim", Run = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "Arctis Slim";
+
+        public static bool AutoUpdate { get { return Get("AutoUpdate"); } set { Set("AutoUpdate", value); } }
+
+        /// <summary>Stay in the notification area after the window closes, and start there with Windows.</summary>
+        public static bool Background
+        {
+            get { return Get("Background"); }
+            set
+            {
+                Set("Background", value);
+                using (var k = Registry.CurrentUser.CreateSubKey(Run))
+                    if (value) k.SetValue(RunName, "\"" + AppUpdate.ExePath + "\" --background"); else k.DeleteValue(RunName, false);
+            }
+        }
+
+        /// <summary>Points the Windows start entry to this file if the app was installed or moved.</summary>
+        public static void RefreshStart()
+        {
+            if (!Background) return;
+            using (var k = Registry.CurrentUser.OpenSubKey(Run))
+            {
+                string now = k == null ? null : k.GetValue(RunName) as string;
+                if (now == null) return;   // removed by the user or a cleanup tool: leave it
+                if (AppUpdate.Installed || !File.Exists(now.Split('"').Length > 1 ? now.Split('"')[1] : now)) Background = true;
+            }
+        }
+
+        static bool Get(string name) { using (var k = Registry.CurrentUser.OpenSubKey(Root)) return k != null && (k.GetValue(name) as int?) == 1; }
+        static void Set(string name, bool on) { using (var k = Registry.CurrentUser.CreateSubKey(Root)) k.SetValue(name, on ? 1 : 0); }
+    }
+
+    /// <summary>Tells whether this is a good moment for background work.</summary>
+    public static class Moment
+    {
+        /// <summary>True while a full-screen game, video or presentation is in front, or the PC is locked.</summary>
+        public static bool Busy { get { int s; return SHQueryUserNotificationState(out s) == 0 && s < 5; } }
+
+        /// <summary>True on a connection Windows treats as metered, such as a phone hotspot.</summary>
+        public static bool Metered
+        {
+            get
+            {
+                try { uint cost; ((INetworkCostManager)new NetworkListManager()).GetCost(out cost, IntPtr.Zero); return cost != 0 && (cost & 1) == 0; }
+                catch (COMException) { return false; }
+            }
+        }
+
+        [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
+        [ComImport, Guid("DCB00C01-570F-4A9B-8D69-199FDBA5723B")] class NetworkListManager { }
+        [ComImport, Guid("DCB00008-570F-4A9B-8D69-199FDBA5723B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface INetworkCostManager { void GetCost(out uint cost, IntPtr address); }
+    }
+}

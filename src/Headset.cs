@@ -39,7 +39,9 @@ namespace ArctisSlim
     public sealed class Status
     {
         public bool StationFound, HeadsetOn, SpareInCharger;
-        public int Battery = -1;                   // 0..4 bars, -1 = unknown
+        public int Battery = -1, Spare;            // 0..4 bars, -1 = unknown; Spare is the battery in the station's charger
+        /// <summary>The station reports no charge state, only bars. A battery in the charger that is not full is being charged.</summary>
+        public bool SpareCharging { get { return SpareInCharger && Spare < 4; } }
         public byte[] Settings;                    // raw 0x12 reply, null = could not be read
         public string StationFirmware, RadioFirmware, HeadsetFirmware;
         public int Get(Setting s) { return Settings == null ? -1 : Settings[s.Offset]; }
@@ -64,7 +66,7 @@ namespace ArctisSlim
                 r = Query(io, 0x40, IsLevel);
                 if (r != null && r[0] <= 4) s.Battery = r[0];
                 r = Query(io, 0x42, IsLevel);
-                s.SpareInCharger = r != null && r[0] >= 1 && r[0] <= 4;
+                s.SpareInCharger = r != null && r[0] >= 1 && r[0] <= 4; if (s.SpareInCharger) s.Spare = r[0];
                 s.Settings = ReadSettings(io);
                 if (withFirmware)
                 {

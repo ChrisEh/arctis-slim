@@ -36,7 +36,7 @@ static class SelfTest
         Is("auto-off 90 min accepted", true, Setting.AutoOff.Accepts(9)); Is("auto-off 40 min refused", false, Setting.AutoOff.Accepts(4));
         Is("timeout 90 s accepted", true, Setting.Timeout.Accepts(9)); Is("timeout 100 s refused", false, Setting.Timeout.Accepts(10)); Is("timeout 0 refused", false, Setting.Timeout.Accepts(0));
         Is("out of range write throws", true, Throws(delegate { Headset.Write(Setting.Sidetone, 99); }));
-        AppTests();
+        AppTests(); MixerTests();
         Console.WriteLine(failed == 0 ? "ALL PASSED" : failed + " FAILED"); return failed;
     }
 
@@ -78,6 +78,20 @@ static class SelfTest
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")); Is("app: shortcut target", to.ToLowerInvariant(), ((string)shell.CreateShortcut(Path.Combine(dir, "Arctis Slim.lnk")).TargetPath).ToLowerInvariant());
         }
         finally { Directory.Delete(dir, true); }
+    }
+
+    static string Mix(int balance, int game, int chat) { Balance.Apply(balance, ref game, ref chat); return game + "/" + chat; }
+
+    static void MixerTests()
+    {
+        Is("mixer: equal volumes are balanced", 50, Balance.From(40, 40)); Is("mixer: both silent is balanced", 50, Balance.From(0, 0));
+        Is("mixer: chat only", 100, Balance.From(0, 80)); Is("mixer: game only", 0, Balance.From(80, 0));
+        Is("mixer: to the middle", "80/80", Mix(50, 20, 80)); Is("mixer: all the way to game", "80/0", Mix(0, 80, 80)); Is("mixer: half way to chat", "40/80", Mix(75, 80, 80));
+        int worst = 0, over = 0;
+        for (int top = 50; top <= 100; top++) for (int b = 0; b <= 100; b++) { int g = top, c = top; Balance.Apply(b, ref g, ref c); worst = Math.Max(worst, Math.Abs(Balance.From(g, c) - b)); if (Math.Max(g, c) != top || Math.Min(g, c) < 0) over++; }
+        Is("mixer: the slider stays where it was put", true, worst <= 1); Is("mixer: never louder than before", 0, over);
+        Is("volume 101 refused", true, Throws(delegate { VolumeSetting.Game.Write(101); }));
+        Is("spare with 2 bars is charging", true, new Status { SpareInCharger = true, Spare = 2 }.SpareCharging); Is("full spare is not", false, new Status { SpareInCharger = true, Spare = 4 }.SpareCharging); Is("empty slot is not", false, new Status().SpareCharging);
     }
 
     static int Live(string[] a)

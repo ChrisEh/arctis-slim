@@ -1,7 +1,7 @@
 # Arctis Slim
 
-A small Windows app for the SteelSeries Arctis Pro Wireless (USB `1038:1290`). One small file, no service, no tray icon.
-The base station stores its own settings, so nothing has to keep running. Unofficial; not affiliated with SteelSeries.
+A small Windows app for the SteelSeries Arctis Pro Wireless (USB `1038:1290`). One small file, no service.
+The base station stores its own settings, so nothing has to keep running unless you want automatic updates. Unofficial; not affiliated with SteelSeries.
 
 ## Install
 
@@ -9,10 +9,18 @@ The base station stores its own settings, so nothing has to keep running. Unoffi
 2. Click **Install** at the top right. That copies the app to `%LOCALAPPDATA%\Programs\Arctis Slim` and adds a desktop and a
    Start menu shortcut. No admin rights needed. You can also skip this and run the file from anywhere.
 
-The app is not code-signed, so Windows SmartScreen may warn on the first start. To uninstall, delete that folder and the two shortcuts.
+The app is not code-signed, so Windows SmartScreen may warn on the first start. To uninstall, switch off background mode, then delete that folder and the two shortcuts.
 
 **Updating:** when the window opens, the app asks GitHub for the newest release. If there is one, click **Update**: it downloads the
 file, compares it with the SHA-256 checksum GitHub publishes, replaces itself and restarts.
+
+Two switches in the Updates card change that. Both are off at first:
+
+- **Update automatically:** a new app version is installed without asking and used from the next start.
+- **Keep running in the background:** the app stays in the notification area, starts with Windows and checks once a day for app,
+  firmware and driver updates. It waits while a full-screen game runs. With both switches on, a newer GG package (the only source
+  of firmware) is downloaded and verified, except on metered connections. **Installing GG, flashing firmware and installing
+  optional drivers always need your click:** the first asks for admin rights, GG does the flashing, and Windows Update the drivers.
 
 ## Use
 
@@ -37,8 +45,16 @@ From a shortcut or script:
 | `stereo` | 1 small room, 2 large room, 3 default |
 | `bass` | 0 (off) to 80 |
 | `dialogue` | 0 (off) to 75 |
+| `gamevolume`, `chatvolume` | 0 to 100 |
 
 SteelSeries GG writes its own values when it runs. Quit it and turn off its autostart if you use this app instead.
+
+## Status icons and mixer
+
+- The icons show the headset connection, the battery in the headset and the one in the station's charger. The station reports only
+  bars (0 to 4) and no charge state, so "charging" means: in the charger and not yet at four bars.
+- The mixer sets the Windows volumes of the headset's Game and Chat outputs. The balance keeps the louder one and lowers the other.
+  It does not read or move the ChatMix dial setting of the base station; no public command for that is known.
 
 ## DTS and microphone
 

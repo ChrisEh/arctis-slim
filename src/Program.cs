@@ -8,19 +8,24 @@ namespace ArctisSlim
 {
     static class Program
     {
+        const string Name = "ArctisSlim.Window";
         [DllImport("kernel32.dll")] static extern bool AttachConsole(int pid);
+        [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
 
         [STAThread]
         static int Main(string[] args)
         {
-            bool updated = args.Length == 1 && args[0] == "--updated";   // started by the previous version, which is about to exit
-            if (args.Length > 0 && !updated) { AttachConsole(-1); return CommandLine(args); }
-            using (var one = new Mutex(false, "ArctisSlim.Window"))
+            bool updated = Array.IndexOf(args, "--updated") >= 0;       // started by the previous version, which is about to exit
+            bool hidden = Array.IndexOf(args, "--background") >= 0;     // started with Windows
+            if (args.Length > 0 && !updated && !hidden) { AttachConsole(-1); return CommandLine(args); }
+            if (hidden && !Options.Background) return 0;
+            using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, Name + ".Show"))
+            using (var one = new Mutex(false, Name))
             {
-                try { if (!one.WaitOne(updated ? 10000 : 0)) return 0; } catch (AbandonedMutexException) { }
+                try { if (!one.WaitOne(updated ? 10000 : 0)) { if (!hidden) { AllowSetForegroundWindow(-1); show.Set(); } return 0; } } catch (AbandonedMutexException) { }
                 AppUpdate.CleanUp(AppUpdate.ExePath);
                 Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new MainForm());
+                Application.Run(new Shell(hidden, show));
             }
             return 0;
         }
@@ -36,10 +41,11 @@ namespace ArctisSlim
                     s.HeadsetOn ? "on" : "off", s.Battery, s.SpareInCharger ? "in charger" : "none", s.StationFirmware, s.RadioFirmware, s.HeadsetFirmware);
                 foreach (var x in Setting.All) Console.WriteLine(x.Key + "=" + s.Get(x));
                 var d = Dts.Read(); if (d != null) foreach (var x in DtsSetting.All) Console.WriteLine(x.Key + "=" + d[x]);
+                foreach (var x in VolumeSetting.All) Console.WriteLine(x.Key + "=" + x.Read());
                 return s.Settings == null ? 1 : 0;
             }
             // Check every argument before sending anything.
-            var known = new System.Collections.Generic.List<Adjustable>(Setting.All); known.AddRange(DtsSetting.All);
+            var known = new System.Collections.Generic.List<Adjustable>(Setting.All); known.AddRange(DtsSetting.All); known.AddRange(VolumeSetting.All);
             var set = new Adjustable[args.Length]; var val = new int[args.Length];
             for (int i = 0; i < args.Length; i++)
             {

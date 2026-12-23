@@ -67,6 +67,20 @@ namespace ArctisSlim
             return u.Scheme == "https" && u.IsDefaultPort && (u.Host == "github.com" || u.Host == "api.github.com" || u.Host.EndsWith(".githubusercontent.com"));
         }
 
+        /// <summary>True once a newer version is in place and only waits for the next start.</summary>
+        public static bool Ready { get; private set; }
+        static readonly object Gate = new object();
+
+        /// <summary>Downloads, checks and swaps in a release. False if another part of the app already did.</summary>
+        public static bool Apply(AppRelease r, string exe, Action<int> progress, Action<string> start)
+        {
+            lock (Gate)
+            {
+                if (Ready) return false;
+                Replace(exe, Download(r, exe, progress), start); return Ready = true;
+            }
+        }
+
         // ---- replace this file -------------------------------------------------------------------------
 
         /// <summary>Downloads next to <paramref name="exe"/> and returns the file once its checksum and version are right.</summary>
@@ -98,10 +112,13 @@ namespace ArctisSlim
             File.Delete(old);
             File.Move(exe, old);   // Windows lets a running program be renamed, but not overwritten
             try { File.Move(fresh, exe); start(exe); }
-            catch { File.Delete(exe); File.Move(old, exe); throw; }
+            catch { Undo(exe); throw; }
         }
 
-        public static void Start(string exe) { using (Process.Start(new ProcessStartInfo(exe, "--updated") { UseShellExecute = false })) { } }
+        /// <summary>Puts the previous version back.</summary>
+        public static void Undo(string exe) { File.Delete(exe); File.Move(exe + ".old", exe); Ready = false; }
+
+        public static void Start(string exe, bool hidden) { using (Process.Start(new ProcessStartInfo(exe, "--updated" + (hidden ? " --background" : "")) { UseShellExecute = false })) { } }
 
         /// <summary>Removes what an update left behind. The previous version may need a moment to exit.</summary>
         public static void CleanUp(string exe)
