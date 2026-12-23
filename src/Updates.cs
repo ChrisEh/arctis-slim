@@ -59,6 +59,13 @@ namespace ArctisSlim
             return string.Join(" / ", parts);
         }
 
+        /// <summary>The release to offer, or null. Without GG on the PC, a release whose firmware was installed before is not offered again.</summary>
+        public static Release NewRelease(string installed)
+        {
+            var r = CheckRelease(installed); Version now, seen;
+            return r != null && installed == null && Version.TryParse(Options.FirmwareFrom, out seen) && Version.TryParse(r.Version, out now) && now <= seen ? null : r;
+        }
+
         /// <summary>Asks for a release newer than <paramref name="installed"/>. Null means there is none.</summary>
         public static Release CheckRelease(string installed)
         {
@@ -96,7 +103,7 @@ namespace ArctisSlim
         /// <summary>Downloads a release and returns the file once checksum and publisher signature are both right.</summary>
         public static string Download(Release r, Action<int> progress)
         {
-            string dir = Path.Combine(Path.GetTempPath(), "ArctisSlim");
+            string dir = GgPackage.DownloadFolder;
             Directory.CreateDirectory(dir);
             string file = Path.Combine(dir, "SteelSeriesGG-" + Regex.Replace(r.Version, @"[^\d.]", "") + ".exe");
             if (File.Exists(file) && Verify(file, r.Md5) == null) return file;   // already here from an earlier check
@@ -105,7 +112,7 @@ namespace ArctisSlim
             using (var rs = rq.GetResponse())
             {
                 if (!IsOfficialUrl(rs.ResponseUri.AbsoluteUri)) throw new InvalidDataException("The download was redirected to an unexpected address.");
-                Receive(rs, file, progress);
+                try { Receive(rs, file, progress); } catch { File.Delete(file); throw; }   // no half files
             }
             Accept(file, r.Md5);
             return file;
@@ -138,10 +145,17 @@ namespace ArctisSlim
             using (var h = MD5.Create()) using (var fs = File.OpenRead(file))
                 if (!BitConverter.ToString(h.ComputeHash(fs)).Replace("-", "").Equals(md5, StringComparison.OrdinalIgnoreCase))
                     return "The checksum does not match.";
+            return VerifySigner(file);
+        }
+
+        /// <summary>Null if SteelSeries signed the file, otherwise the reason it does not count.</summary>
+        public static string VerifySigner(string file)
+        {
+            if (!File.Exists(file)) return "The file is missing.";
             if (!SignatureValid(file)) return "The digital signature is not valid.";
             string subject = X509Certificate.CreateFromSignedFile(file).Subject;
             // GG 126 is signed by GN Hearing A/S, part of the GN group that owns SteelSeries.
-            if (!Regex.IsMatch(subject, @"(^|, )O=""?(SteelSeries ApS|GN Hearing A/S)""?(,|$)")) return "The installer is signed by someone else.";
+            if (!Regex.IsMatch(subject, @"(^|, )O=""?(SteelSeries ApS|GN Hearing A/S)""?(,|$)")) return "The file is signed by someone else.";
             return null;
         }
 

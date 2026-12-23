@@ -3,6 +3,54 @@
 A small Windows app for the SteelSeries Arctis Pro Wireless (USB `1038:1290`). One small file, no service.
 The base station stores its own settings, so nothing has to keep running unless you want automatic updates. Unofficial; not affiliated with SteelSeries.
 
+![The Arctis Slim window with the orange theme](docs/window-orange.png)
+
+Six color themes, picked with the dots at the top of the window:
+
+![The mixer in orange, purple, blue, teal, pink and red](docs/themes.png)
+
+<details><summary>The whole window in purple</summary>
+
+![The Arctis Slim window with the purple theme](docs/window-purple.png)
+
+</details>
+
+## Compared with SteelSeries GG
+
+Only what matters for this headset. GG also supports other devices and has features that are left out here.
+
+### Load
+
+| | Arctis Slim 1.2.0 | SteelSeries GG 126 |
+|---|---|---|
+| Download | 0.1 MB | 442 MB |
+| Space on disk | 0.1 MB | about 1.4 GB |
+| Processes | 1, or none when closed | 4 |
+| Memory, window minimized (private / working set) | 32 / 59 MB | 209 / 355 MB |
+| Memory, notification area only (private / working set) | 22 / 32 MB | not measured |
+| CPU time in 25 s, window minimized | 0 ms | 31 ms |
+
+Measured once each on one Windows 11 PC, with nothing playing; your numbers will differ. For GG, all of its processes are added up,
+so shared memory counts more than once in its working set. Both use next to no CPU when idle: the real difference is memory, disk
+space and what has to keep running. Frame rates in games were not measured.
+
+### Features
+
+| | Arctis Slim | SteelSeries GG |
+|---|---|---|
+| Sidetone, mic mute light, live mic preview | yes | yes |
+| Auto-off, Bluetooth options | yes | yes |
+| Station screen: brightness, idle time, idle mode | yes | yes |
+| DTS Headphone:X with surround, stereo, bass and dialogue settings | yes, with the driver GG installed | yes |
+| Equalizer | the station's presets | own curves in [Sonar](https://steelseries.com/gg/sonar) |
+| Game / chat volume | Windows volumes of both outputs | in Sonar |
+| Several saved configurations | no, but settings can be scripted | yes |
+| Headset firmware | finds and downloads it, GG flashes it | yes |
+| Settings from the command line | yes | not known |
+| Works without a background process | yes | not tested |
+
+**Keep GG if** you want Sonar or several configurations.
+
 ## Install
 
 1. Download `ArctisSlim.exe` from the [latest release](https://github.com/ChrisEh/arctis-slim/releases/latest) and start it.
@@ -68,6 +116,11 @@ SteelSeries GG writes its own values when it runs. Quit it and turn off its auto
 - **Firmware:** SteelSeries ships headset firmware only inside the GG package. The app compares versions, downloads a newer GG,
   checks its checksum and publisher signature, and starts the installer. GG does the flashing: the flashing protocol is not
   public, and a wrong guess could brick the headset.
+- **Cleaning up:** downloaded files are deleted after the installation, after a failed download, and when the app starts or closes.
+  In background mode, a verified package that still waits for your click is kept.
+- **Removing GG:** if there was no GG on the PC and the app installed it for a firmware update, the app removes it again once the
+  firmware is current; in background mode it asks for a click first. **A GG that was already there is never removed**, and neither is one you install yourself later. The removal
+  itself has not been tested on a real PC yet, and it is not known whether it also removes the DTS driver.
 - **Driver:** the headset uses Microsoft's own USB audio driver. The app searches Windows Update for a headset driver and opens
   the optional updates page if there is one.
 

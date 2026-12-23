@@ -29,7 +29,7 @@ namespace ArctisSlim
             IntPtr force = ui.Handle;   // work from other threads is passed through this handle
             ThreadPool.RegisterWaitForSingleObject(showRequest, delegate { OnUi(ShowWindow); }, null, Timeout.Infinite, false);
             timer.Tick += delegate { if (DateTime.UtcNow >= due && !Moment.Busy) Check(false); };
-            Options.RefreshStart(); ApplyBackground();
+            Options.RefreshStart(); GgPackage.Tidy(); ApplyBackground();
             if (!hidden) ShowWindow();
         }
 
@@ -92,7 +92,7 @@ namespace ArctisSlim
 
         /// <summary>Ends the program, background mode included.</summary>
         public void Exit() { leaving = true; if (window != null) window.Close(); Quit(); }
-        void Quit() { timer.Stop(); if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; } ExitThread(); }
+        void Quit() { GgPackage.Tidy(); timer.Stop(); if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; } ExitThread(); }
 
         // ---- update of this app ------------------------------------------------------------------------
 
@@ -143,19 +143,26 @@ namespace ArctisSlim
 
         void CheckFirmware(List<Notice> found)
         {
-            string gg = Updates.InstalledGG(); if (gg == null) return;   // firmware only comes with GG, and nobody asked to install that
-            var r = Updates.CheckRelease(gg);
+            string gg = Updates.InstalledGG();
+            if (gg == null && Options.FirmwareFrom == null) return;   // firmware only comes with GG, and nobody asked to install that
+            var r = Updates.NewRelease(gg);
             if (r != null && Options.AutoUpdate && !Moment.Metered)
             {
                 string file = Updates.Download(r, delegate { });
-                found.Add(new Notice { Key = "gg" + r.Version, Title = "Install GG " + r.Version, Text = "The package with the headset firmware is downloaded and verified. Click to install it.", Do = delegate { Process.Start(new ProcessStartInfo(file) { UseShellExecute = true }); } });
+                found.Add(new Notice { Key = "gg" + r.Version, Title = "Install GG " + r.Version, Text = "The package with the headset firmware is downloaded and verified. Click to install it.", Do = delegate { GgPackage.Install(file, delegate { OnUi(delegate { Check(true); }); }); } });
             }
             else if (r != null)
                 found.Add(new Notice { Key = "gg" + r.Version, Title = "GG " + r.Version + " is available", Text = "Headset firmware ships inside it. Click to open the app and download it.", Do = ShowWindow });
-            else
+            else if (gg != null)
             {
                 var have = Updates.BundledFirmware(); var s = Headset.ReadStatus(true);
-                if (have != null && s.StationFirmware != null && s.HeadsetFirmware != null && (have[0] != s.StationFirmware || have[1] != s.HeadsetFirmware))
+                if (have == null || s.StationFirmware == null || s.HeadsetFirmware == null) return;
+                if (have[0] == s.StationFirmware && have[1] == s.HeadsetFirmware)
+                {
+                    Options.FirmwareFrom = gg;
+                    if (GgPackage.Ours) found.Add(new Notice { Key = "remove" + gg, Title = "Remove GG", Text = "The firmware is up to date. GG was only added for it. Click to remove it.", Do = delegate { new Thread(delegate() { try { GgPackage.Remove(); } catch (Exception e) { OnUi(delegate { Balloon(new Notice { Title = "GG was not removed", Text = e.Message, Do = ShowWindow }); }); } OnUi(delegate { Check(true); }); }) { IsBackground = true }.Start(); } });
+                }
+                else
                     found.Add(new Notice { Key = "fw" + have[0] + have[1], Title = "Install headset firmware", Text = "Station " + have[0] + ", headset " + have[1] + ". Click to open GG, which installs it.", Do = delegate { Process.Start(new ProcessStartInfo(Path.Combine(Updates.GGFolder, "SteelSeriesGG.exe")) { UseShellExecute = true }); } });
             }
         }

@@ -36,7 +36,7 @@ static class SelfTest
         Is("auto-off 90 min accepted", true, Setting.AutoOff.Accepts(9)); Is("auto-off 40 min refused", false, Setting.AutoOff.Accepts(4));
         Is("timeout 90 s accepted", true, Setting.Timeout.Accepts(9)); Is("timeout 100 s refused", false, Setting.Timeout.Accepts(10)); Is("timeout 0 refused", false, Setting.Timeout.Accepts(0));
         Is("out of range write throws", true, Throws(delegate { Headset.Write(Setting.Sidetone, 99); }));
-        AppTests(); MixerTests();
+        AppTests(); MixerTests(); CleanupTests();
         Console.WriteLine(failed == 0 ? "ALL PASSED" : failed + " FAILED"); return failed;
     }
 
@@ -78,6 +78,30 @@ static class SelfTest
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")); Is("app: shortcut target", to.ToLowerInvariant(), ((string)shell.CreateShortcut(Path.Combine(dir, "Arctis Slim.lnk")).TargetPath).ToLowerInvariant());
         }
         finally { Directory.Delete(dir, true); }
+    }
+
+    static void CleanupTests()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "ArctisSlim-test-" + Guid.NewGuid().ToString("N")), gg = Path.Combine(dir, "GG"), dl = Path.Combine(dir, "dl");
+        Directory.CreateDirectory(gg);
+        try
+        {
+            long stamp = Directory.GetCreationTimeUtc(gg).Ticks;
+            Is("cleanup: GG that was there before stays", false, GgPackage.IsOurs(0, true, gg));
+            Is("cleanup: the GG we added is ours", true, GgPackage.IsOurs(stamp, true, gg));
+            Is("cleanup: not installed is not ours", false, GgPackage.IsOurs(stamp, false, gg));
+            Directory.SetCreationTimeUtc(gg, DateTime.UtcNow.AddHours(1)); Is("cleanup: a GG installed again later is not ours", false, GgPackage.IsOurs(stamp, true, gg));
+            Directory.Delete(gg); Is("cleanup: missing folder is not ours", false, GgPackage.IsOurs(stamp, true, gg));
+            Is("cleanup: on this PC GG is not ours", false, GgPackage.Ours); Is("cleanup: ... so removal refuses", false, GgPackage.Remove());
+
+            Directory.CreateDirectory(dl); foreach (var f in new[] { "SteelSeriesGG-125.0.0.exe", "SteelSeriesGG-127.0.0.exe", "other.exe" }) File.WriteAllText(Path.Combine(dl, f), "x");
+            GgPackage.DeleteDownloads(dl, new Version("126.0.0")); Is("cleanup: old package deleted, waiting one kept", "127 True, 125 False, other True", "127 " + File.Exists(Path.Combine(dl, "SteelSeriesGG-127.0.0.exe")) + ", 125 " + File.Exists(Path.Combine(dl, "SteelSeriesGG-125.0.0.exe")) + ", other " + File.Exists(Path.Combine(dl, "other.exe")));
+            GgPackage.DeleteDownloads(dl, null); Is("cleanup: only our own files are deleted", "other.exe", string.Join(" ", Array.ConvertAll(Directory.GetFiles(dl), Path.GetFileName)));
+            File.Delete(Path.Combine(dl, "other.exe")); GgPackage.DeleteDownloads(dl, null); Is("cleanup: empty folder is removed", false, Directory.Exists(dl));
+        }
+        finally { Directory.Delete(dir, true); }
+        Is("cleanup: unsigned file is refused", false, Updates.VerifySigner(AppUpdate.ExePath) == null);
+        string un = Path.Combine(Updates.GGFolder, "uninst.exe"); if (File.Exists(un)) Is("cleanup: real GG uninstaller is recognized", null, Updates.VerifySigner(un));
     }
 
     static string Mix(int balance, int game, int chat) { Balance.Apply(balance, ref game, ref chat); return game + "/" + chat; }

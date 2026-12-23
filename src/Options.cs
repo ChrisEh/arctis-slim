@@ -5,7 +5,7 @@ using Microsoft.Win32;
 
 namespace ArctisSlim
 {
-    /// <summary>The two choices this app remembers, stored for the current user. Both are off until switched on.</summary>
+    /// <summary>What this app remembers for the current user. Both switches are off until someone turns them on.</summary>
     public static class Options
     {
         const string Root = @"Software\ArctisSlim", Run = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "Arctis Slim";
@@ -34,6 +34,27 @@ namespace ArctisSlim
                 if (now == null) return;   // removed by the user or a cleanup tool: leave it
                 if (AppUpdate.Installed || !File.Exists(now.Split('"').Length > 1 ? now.Split('"')[1] : now)) Background = true;
             }
+        }
+
+        /// <summary>The color theme, an index into Theme.Names.</summary>
+        public static int ColorTheme
+        {
+            get { using (var k = Registry.CurrentUser.OpenSubKey(Root)) return k == null ? 0 : (k.GetValue("ColorTheme") as int?) ?? 0; }
+            set { using (var k = Registry.CurrentUser.CreateSubKey(Root)) k.SetValue("ColorTheme", value); }
+        }
+
+        /// <summary>Identifies the GG installation this app added, 0 if it added none. See GgPackage.</summary>
+        public static long AddedGG
+        {
+            get { using (var k = Registry.CurrentUser.OpenSubKey(Root)) return k == null ? 0 : (k.GetValue("AddedGG") as long?) ?? 0; }
+            set { using (var k = Registry.CurrentUser.CreateSubKey(Root)) if (value == 0) k.DeleteValue("AddedGG", false); else k.SetValue("AddedGG", value, RegistryValueKind.QWord); }
+        }
+
+        /// <summary>The newest GG version whose firmware is known to be on the headset. Lets the app stay quiet after GG is gone.</summary>
+        public static string FirmwareFrom
+        {
+            get { using (var k = Registry.CurrentUser.OpenSubKey(Root)) return k == null ? null : k.GetValue("FirmwareFrom") as string; }
+            set { using (var k = Registry.CurrentUser.CreateSubKey(Root)) k.SetValue("FirmwareFrom", value); }
         }
 
         static bool Get(string name) { using (var k = Registry.CurrentUser.OpenSubKey(Root)) return k != null && (k.GetValue(name) as int?) == 1; }

@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Microsoft.Win32;
 
 namespace ArctisSlim
@@ -53,24 +55,59 @@ namespace ArctisSlim
         static readonly Guid SystemClass = new Guid("7766EC50-C2D3-466F-BC7A-9C339C5908A2");
         const string ModeOn = "APO4-Game1", ModeOff = "APO4-Off";
         static readonly object Gate = new object();
+        static BlockingCollection<Action> work;
+
+        /// <summary>
+        /// Runs all calls on one single-threaded-apartment (STA) thread. Measured: a call takes about 25 ms there, but 750 ms of CPU
+        /// on an ordinary thread. The thread ends after 30 idle seconds.
+        /// </summary>
+        static T OnWorker<T>(Func<T> call)
+        {
+            T result = default(T); Exception error = null;
+            using (var done = new ManualResetEvent(false))
+            {
+                Action a = delegate { try { result = call(); } catch (Exception e) { error = e; } done.Set(); };
+                lock (Gate)
+                {
+                    if (work == null)
+                    {
+                        var queue = work = new BlockingCollection<Action>();
+                        var t = new Thread(delegate()
+                        {
+                            while (true)
+                            {
+                                Action next;
+                                if (!queue.TryTake(out next, 30000)) lock (Gate) if (!queue.TryTake(out next)) { work = null; return; }
+                                next();
+                            }
+                        }) { IsBackground = true };
+                        t.SetApartmentState(ApartmentState.STA); t.Start();
+                    }
+                    work.Add(a);
+                }
+                done.WaitOne();
+            }
+            if (error != null) throw new InvalidOperationException(error.Message, error);
+            return result;
+        }
 
         /// <summary>Current values by setting, or null if the DTS driver or the Game output is missing.</summary>
         public static Dictionary<DtsSetting, int> Read()
         {
             string id = SoundDevices.GameOutput(); if (id == null || !Installed) return null;
-            lock (Gate)
+            return OnWorker(delegate
             {
                 var ep = Endpoint(id); var on = Mode(ep, ModeOn); var r = new Dictionary<DtsSetting, int>();
                 foreach (var s in DtsSetting.All) r[s] = Value(ep, on, s);
                 return r;
-            }
+            });
         }
 
         public static int Write(DtsSetting s, int value)
         {
             if (!s.Accepts(value)) throw new ArgumentOutOfRangeException("value", s.Key + " does not accept " + value);
             string id = SoundDevices.GameOutput(); if (id == null || !Installed) return -1;
-            lock (Gate)
+            return OnWorker(delegate
             {
                 var ep = Endpoint(id); var on = Mode(ep, ModeOn);
                 if (s == DtsSetting.Power) ep.set_OpMode(value == 1 ? on : Mode(ep, ModeOff));
@@ -81,7 +118,7 @@ namespace ArctisSlim
                 }
                 ep = Endpoint(id);   // a fresh look, so this reports what was stored
                 return Value(ep, Mode(ep, ModeOn), s);
-            }
+            });
         }
 
         static int Value(IDTSEndpointInfo ep, IDTSOperatingMode on, DtsSetting s)

@@ -87,7 +87,7 @@ namespace ArctisSlim
         public static string Download(AppRelease r, string exe, Action<int> progress)
         {
             string file = exe + ".new";
-            using (var rs = Get(r.Url)) Updates.Receive(rs, file, progress);
+            using (var rs = Get(r.Url)) try { Updates.Receive(rs, file, progress); } catch { File.Delete(file); throw; }
             Accept(file, r);
             return file;
         }

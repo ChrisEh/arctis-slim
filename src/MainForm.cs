@@ -25,22 +25,25 @@ namespace ArctisSlim
         bool sending, reading, unsaved, haveFirmware;
 
         static int S(int v) { return Theme.S(v); }
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attribute, ref int value, int size);
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); int on = 1; DwmSetWindowAttribute(Handle, 20, ref on, 4); }   // dark title bar
 
         public MainForm(Shell shell)
         {
             this.shell = shell;
             using (var g = CreateGraphics()) Theme.Scale = g.DpiX / 96f;
+            Theme.Use(Options.ColorTheme);
             Text = "Arctis Slim"; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             BackColor = Theme.Back; ForeColor = Theme.Text; Font = Theme.Body; AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(S(1098), S(640)); DoubleBuffered = true;
             Build();
             // Nothing runs unless the window is in front: no polling behind a game.
-            Activated += delegate { Reload(); ShowVolumes(); poll.Start(); volumeTimer.Start(); };
+            Activated += delegate { Reload(true); ShowVolumes(); poll.Start(); volumeTimer.Start(); };
             Deactivate += delegate { poll.Stop(); volumeTimer.Stop(); };
             volumeTimer.Tick += delegate { ShowVolumes(); };
             Disposed += delegate { poll.Dispose(); meterTimer.Dispose(); volumeTimer.Dispose(); tips.Dispose(); };
-            poll.Tick += delegate { Reload(); };
+            poll.Tick += delegate { Reload(false); };   // DTS only changes elsewhere if GG runs, so once per activation is enough
             Resize += delegate { if (WindowState == FormWindowState.Minimized) StopListening(); };
             Shown += delegate { CheckApp(true); };
             meterTimer.Tick += delegate { if (mic != null) meter.Show(mic.Level); };
@@ -54,8 +57,12 @@ namespace ArctisSlim
             state = new Indicators { Location = new Point(S(22), S(42)), Size = new Size(S(700), S(22)) }; state.Show(last, "Looking for the base station…"); Controls.Add(state);
             tips.SetToolTip(state, "Headset connection  ·  battery in the headset  ·  battery in the station's charger");
 
+            var colors = new Swatches { Location = new Point(S(576), S(12)), Value = Theme.Current };
+            colors.Changed += delegate(int v) { Theme.Apply(this, v); Options.ColorTheme = v; };
+            Controls.Add(colors); tips.SetToolTip(colors, "Color theme: " + string.Join(", ", Theme.Names).ToLowerInvariant());
+
             app = MakeLabel("", Theme.Small, Theme.Muted, 736, 21, 236, 36); app.TextAlign = ContentAlignment.TopRight;
-            appButton = MakeButton("Check", 986, 22); appButton.Click += delegate { appAction(); };
+            appButton = MakeButton("Check", 982, 18); appButton.Click += delegate { appAction(); };
             Controls.AddRange(new Control[] { app, appButton });
 
             var c = AddCard("Headset", 20, 72, 342, 200); int y = 42;
@@ -66,7 +73,7 @@ namespace ArctisSlim
             c = AddCard("Mixer", 20, 284, 342, 196); y = 42;
             c.Controls.Add(MakeLabel("Game", Theme.Small, Theme.Muted, 16, y, 60, 18)); var right = MakeLabel("Chat", Theme.Small, Theme.Muted, 266, y, 60, 18); right.TextAlign = ContentAlignment.TopRight; c.Controls.Add(right);
             var middle = MakeLabel("", Theme.Small, Theme.Text, 86, y, 170, 18); middle.TextAlign = ContentAlignment.TopCenter; c.Controls.Add(middle);
-            balance = new Slider(0, 100, 1) { Location = new Point(S(12), S(y + 19)), Width = S(318), FromMiddle = true, Enabled = false, AccessibleName = "Balance between game and chat" };
+            balance = new Slider(0, 100, 1) { Location = new Point(S(12), S(y + 16)), Width = S(318), FromMiddle = true, Enabled = false, AccessibleName = "Balance between game and chat" };
             balance.Paint += delegate { int v = balance.Value; string t = v < 0 ? "" : v == 50 ? "Balanced" : v < 50 ? "Game +" + (50 - v) * 2 + " %" : "Chat +" + (v - 50) * 2 + " %"; if (middle.Text != t) middle.Text = t; };
             balance.Changed += MoveBalance; c.Controls.Add(balance); y += 48;
             AddSlider(c, ref y, "Game volume", VolumeSetting.Game, 1, Percent);
@@ -77,7 +84,7 @@ namespace ArctisSlim
             AddSlider(c, ref y, "Sidetone", Setting.Sidetone, 1, delegate(int v) { return v == 0 ? "Off" : v + " / 9"; });
             AddSlider(c, ref y, "Mute light", Setting.MuteLight, 1, Tenths);
             c.Controls.Add(MakeLabel("Live preview: hear your microphone", Theme.Small, Theme.Text, 16, y + 4, 260, 18));
-            listen = new Toggle { Location = new Point(S(288), S(y)), Value = 0, AccessibleName = "Live microphone preview" }; listen.Changed += delegate(int v) { if (v == 1) StartListening(); else StopListening(); };
+            listen = new Toggle { Location = new Point(S(284), S(y - 4)), Value = 0, AccessibleName = "Live microphone preview" }; listen.Changed += delegate(int v) { if (v == 1) StartListening(); else StopListening(); };
             meter = new Meter { Location = new Point(S(16), S(y + 32)), Size = new Size(S(310), S(6)) };
             micNote = MakeLabel("", Theme.Small, Theme.Muted, 16, y + 42, 310, 18);
             c.Controls.AddRange(new Control[] { listen, meter, micNote });
@@ -102,7 +109,7 @@ namespace ArctisSlim
             c = AddCard("Updates", 736, 290, 342, 318);
             firmware = MakeLabel("Firmware", Theme.Small, Theme.Text, 16, 42, 206, 32); firmwareNote = MakeLabel("", Theme.Small, Theme.Muted, 16, 76, 310, 34);
             driver = MakeLabel("Audio driver", Theme.Small, Theme.Text, 16, 122, 206, 32); driverNote = MakeLabel("", Theme.Small, Theme.Muted, 16, 156, 310, 34);
-            firmwareButton = MakeButton("Check", 234, 42); driverButton = MakeButton("Check", 234, 122);
+            firmwareButton = MakeButton("Check", 230, 38); driverButton = MakeButton("Check", 230, 118);
             firmwareAction = CheckFirmware; driverAction = CheckDrivers;
             firmwareButton.Click += delegate { firmwareAction(); }; driverButton.Click += delegate { driverAction(); };
             c.Controls.AddRange(new Control[] { firmware, firmwareNote, driver, driverNote, firmwareButton, driverButton });
@@ -111,8 +118,8 @@ namespace ArctisSlim
 
             c.Controls.Add(MakeLabel("Update automatically", Theme.Small, Theme.Text, 16, 206, 260, 18));
             c.Controls.Add(MakeLabel("Keep running in the background", Theme.Small, Theme.Text, 16, 238, 260, 18));
-            autoUpdate = new Toggle { Location = new Point(S(288), S(202)), Value = Options.AutoUpdate ? 1 : 0, AccessibleName = "Update automatically" };
-            background = new Toggle { Location = new Point(S(288), S(234)), Value = Options.Background ? 1 : 0, AccessibleName = "Keep running in the background" };
+            autoUpdate = new Toggle { Location = new Point(S(284), S(202 - 4)), Value = Options.AutoUpdate ? 1 : 0, AccessibleName = "Update automatically" };
+            background = new Toggle { Location = new Point(S(284), S(234 - 4)), Value = Options.Background ? 1 : 0, AccessibleName = "Keep running in the background" };
             autoNote = MakeLabel("", Theme.Small, Theme.Muted, 16, 264, 310, 48);
             autoUpdate.Changed += delegate(int v) { Options.AutoUpdate = v == 1; ShowAuto(); if (v == 1 && !AppUpdate.Ready) CheckApp(true); };
             background.Changed += delegate(int v) { shell.SetBackground(v == 1); ShowAuto(); };
@@ -128,7 +135,7 @@ namespace ArctisSlim
         {
             return new Label { Text = text, Font = f, ForeColor = c, BackColor = Color.Transparent, Location = new Point(S(x), S(y)), Size = new Size(S(w), S(h)), UseMnemonic = false };
         }
-        static FlatButton MakeButton(string text, int x, int y) { return new FlatButton(text) { Location = new Point(S(x), S(y)), Size = new Size(S(92), S(28)) }; }
+        static FlatButton MakeButton(string text, int x, int y) { return new FlatButton(text) { Location = new Point(S(x), S(y)), Size = new Size(S(100), S(36)) }; }
         Card AddCard(string title, int x, int y, int w, int h) { var c = new Card(title) { Location = new Point(S(x), S(y)), Size = new Size(S(w), S(h)) }; Controls.Add(c); return c; }
 
         void Bind(Control card, Adjustable s, Input i, string name)
@@ -140,7 +147,7 @@ namespace ArctisSlim
         {
             card.Controls.Add(MakeLabel(name, Theme.Small, Theme.Muted, 16, y, 200, 18));
             var val = MakeLabel("", Theme.Small, Theme.Text, 216, y, 110, 18); val.TextAlign = ContentAlignment.TopRight; card.Controls.Add(val);
-            var sl = new Slider(s.Min, s.Max, step) { Location = new Point(S(12), S(y + 19)), Width = S(318) };
+            var sl = new Slider(s.Min, s.Max, step) { Location = new Point(S(12), S(y + 16)), Width = S(318) };
             sl.Paint += delegate { string t = sl.Value < 0 ? "" : show(sl.Value); if (val.Text != t) val.Text = t; };
             Bind(card, s, sl, name); y += 48;
         }
@@ -152,7 +159,7 @@ namespace ArctisSlim
         void AddToggle(Control card, ref int y, string name, Adjustable s)
         {
             card.Controls.Add(MakeLabel(name, Theme.Small, Theme.Text, 16, y + 4, 260, 18));
-            Bind(card, s, new Toggle { Location = new Point(S(288), S(y)) }, name); y += 32;
+            Bind(card, s, new Toggle { Location = new Point(S(284), S(y - 4)) }, name); y += 32;
         }
 
         // ---- headset -----------------------------------------------------------------------------------
@@ -160,7 +167,7 @@ namespace ArctisSlim
         void Background(ThreadStart work) { new Thread(work) { IsBackground = true }.Start(); }
         void OnUi(Action a) { try { if (IsHandleCreated && !IsDisposed) BeginInvoke(a); } catch (InvalidOperationException) { } }
 
-        void Reload()
+        void Reload(bool withDts)
         {
             if (reading) return;
             reading = true; bool fw = !haveFirmware;
@@ -169,9 +176,9 @@ namespace ArctisSlim
                 Status s; string error = null;
                 try { s = Headset.ReadStatus(fw); } catch (Exception e) { s = new Status(); error = e.Message; }
                 Dictionary<DtsSetting, int> d = null; string dtsError = null;
-                try { d = Dts.Read(); } catch (Exception e) { dtsError = e.Message; }
+                try { if (withDts) d = Dts.Read(); } catch (Exception e) { dtsError = e.Message; }
                 bool gg = Process.GetProcessesByName("SteelSeriesEngine").Length > 0;
-                OnUi(delegate { reading = false; Show(s, gg, error); ShowDts(d, dtsError); });
+                OnUi(delegate { reading = false; Show(s, gg, error); if (withDts) ShowDts(d, dtsError); });
             });
         }
 
@@ -288,7 +295,7 @@ namespace ArctisSlim
                 catch (Exception e) { problem = "The last change failed: " + e.Message; }
                 lock (pending) { if (pending.Count > 0) continue; sending = false; break; }
             }
-            OnUi(delegate { if (problem != null) { footer.Text = problem; Reload(); } });
+            OnUi(delegate { if (problem != null) { footer.Text = problem; Reload(true); } });
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -377,7 +384,7 @@ namespace ArctisSlim
             {
                 try
                 {
-                    string gg = Updates.InstalledGG(); var have = Updates.BundledFirmware(); var r = Updates.CheckRelease(gg);
+                    string gg = Updates.InstalledGG(); var have = Updates.BundledFirmware(); var r = Updates.NewRelease(gg);
                     OnUi(delegate { ShowFirmware(gg, have, r); });
                 }
                 catch (Exception e) { OnUi(delegate { Offer(firmwareButton, firmwareNote, "Check failed: " + e.Message, "Try again", CheckFirmware, true); }); }
@@ -387,15 +394,33 @@ namespace ArctisSlim
         void ShowFirmware(string gg, string[] have, Release r)
         {
             if (r != null)
-                Offer(firmwareButton, firmwareNote, "GG " + r.Version + " is available" + (gg == null ? "." : " (you have " + gg + ").") + " Firmware ships inside it.", "Download", delegate { DownloadRelease(r); }, true);
+                Offer(firmwareButton, firmwareNote, "GG " + r.Version + " is available" + (gg == null ? ". It holds the firmware and is removed again afterwards." : " (you have " + gg + "). Firmware ships inside it."), "Download", delegate { DownloadRelease(r); }, true);
+            else if (gg == null)
+                Offer(firmwareButton, firmwareNote, "Up to date with GG " + Options.FirmwareFrom + ", the newest release.", "Check", CheckFirmware, true);
             else if (have == null)
                 Offer(firmwareButton, firmwareNote, "GG " + gg + " is the newest, but its firmware files were not found.", "Check", CheckFirmware, true);
             else if (last.StationFirmware == null || last.HeadsetFirmware == null)
                 Offer(firmwareButton, firmwareNote, "Turn the headset on to compare versions.", "Check", CheckFirmware, true);
             else if (have[0] == last.StationFirmware && have[1] == last.HeadsetFirmware)
-                Offer(firmwareButton, firmwareNote, "Up to date with GG " + gg + ", the newest release.", "Check", CheckFirmware, true);
+            {
+                Options.FirmwareFrom = gg;
+                if (GgPackage.Ours) RemoveGG();
+                else Offer(firmwareButton, firmwareNote, "Up to date with GG " + gg + ", the newest release.", "Check", CheckFirmware, true);
+            }
             else
                 Offer(firmwareButton, firmwareNote, "GG has station " + have[0] + ", headset " + have[1] + ". GG does the flashing.", "Open GG", OpenGG, true);
+        }
+
+        // Only reached for a GG this app added for the update.
+        void RemoveGG()
+        {
+            Busy(firmwareButton, firmwareNote, "The firmware is up to date. Removing GG, which was only added for it…");
+            Background(delegate
+            {
+                string text = null; bool gone = false;
+                try { gone = GgPackage.Remove(); } catch (Exception e) { text = "GG was not removed: " + e.Message; }
+                OnUi(delegate { if (gone) Offer(firmwareButton, firmwareNote, "The firmware is up to date and GG is removed.", "Check", CheckFirmware, true); else Offer(firmwareButton, firmwareNote, text ?? "GG is still installed.", "Remove GG", RemoveGG, true); });
+            });
         }
 
         void DownloadRelease(Release r)
@@ -406,18 +431,22 @@ namespace ArctisSlim
                 try
                 {
                     string file = Updates.Download(r, delegate(int p) { OnUi(delegate { firmwareNote.Text = p < 100 ? "Downloading… " + p + " %" : "Checking the signature…"; }); });
-                    OnUi(delegate { Offer(firmwareButton, firmwareNote, "Checksum and publisher signature are valid.", "Install GG", delegate { Launch(file); }, true); });
+                    OnUi(delegate { Offer(firmwareButton, firmwareNote, "Checksum and publisher signature are valid.", "Install GG", delegate { InstallGG(file); }, true); });
                 }
                 catch (Exception e) { OnUi(delegate { Offer(firmwareButton, firmwareNote, "Download failed: " + e.Message, "Try again", delegate { DownloadRelease(r); }, true); }); }
             });
         }
 
-        void Launch(string file)
+        void InstallGG(string file)
         {
-            try { Process.Start(new ProcessStartInfo(file) { UseShellExecute = true }); Offer(firmwareButton, firmwareNote, "When the installer is done, check again.", "Check", CheckFirmware, true); }
+            try { GgPackage.Install(file, delegate { OnUi(CheckFirmware); }); Busy(firmwareButton, firmwareNote, "Waiting for the installer. Keep this window open."); }
             catch (Exception e) { firmwareNote.Text = "Could not start the installer: " + e.Message; }
         }
-        void OpenGG() { Launch(Path.Combine(Updates.GGFolder, "SteelSeriesGG.exe")); firmwareNote.Text = "Follow the update prompt in GG. Keep both USB cables in."; }
+        void OpenGG()
+        {
+            try { Process.Start(new ProcessStartInfo(Path.Combine(Updates.GGFolder, "SteelSeriesGG.exe")) { UseShellExecute = true }); Offer(firmwareButton, firmwareNote, "Follow the update prompt in GG, keep both USB cables in, then check again.", "Check", CheckFirmware, true); }
+            catch (Exception e) { firmwareNote.Text = "Could not start GG: " + e.Message; }
+        }
 
         void CheckDrivers()
         {
